@@ -40,7 +40,8 @@ Until Google verifies the app, people see an "unverified app" screen and press *
 
 **How families use it**
 
-- **Students:** "Continue with school Google" makes the account and brings in Classroom. For Blackbaud, paste the Assignment Center calendar link on the Connections page.
+- **Students:** "Continue with school Google" makes the account and brings in Classroom. For Blackbaud, type the school address, username and password on the Connections page. Corlia's agent signs in on its own at every sync. The password is stored encrypted (AES-256-GCM, key in `CORLIA_SECRET`) and never sent back to the browser.
+- **Blackbaud sign-in limits:** it works where students sign in to Blackbaud (`yourschool.myschoolapp.com`) with a Blackbaud username and password. Schools that use Google, Microsoft or Blackbaud ID sign-in get a message pointing them to the **Calendar link** tab, which works everywhere.
 - **Parents:** the student opens **Family** and sends the invite link, or shows the QR code. The parent opens it on their phone, signs up, and is linked straight away.
 
 ## Single-device edition (GitHub Pages)

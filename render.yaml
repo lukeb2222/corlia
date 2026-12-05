@@ -21,6 +21,8 @@ services:
         value: /var/data
       - key: TZ
         value: America/New_York   # change to your school's time zone
+      - key: CORLIA_SECRET        # encrypts saved Blackbaud passwords
+        generateValue: true
       - key: SYNC_INTERVAL_MINUTES
         value: "30"
       # Optional: fill these in when you have them (Render asks during setup)

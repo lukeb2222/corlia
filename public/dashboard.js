@@ -331,7 +331,7 @@ async function runSync(btn) {
   }
 }
 
-const feedName = (f) => ({ google: 'Google Classroom', 'blackbaud-ical': 'the Blackbaud feed', 'blackbaud-sky': 'Blackbaud' }[f] || f);
+const feedName = (f) => ({ google: 'Google Classroom', 'blackbaud-ical': 'the Blackbaud feed', 'blackbaud-sky': 'Blackbaud', 'blackbaud-login': 'Blackbaud' }[f] || f);
 
 function itemEl(it, group, i) {
   const late = !it.done && it.dueAt && new Date(it.dueAt) < new Date();
@@ -598,43 +598,8 @@ function renderConnections() {
       mine && !state.config.google && !c.google.connected ? h('div', { class: 'note' }, 'Google Classroom isn’t switched on for this Corlia yet. Blackbaud and typed-in assignments work in the meantime.') : null),
     gSide));
 
-  // Blackbaud calendar feed
-  const feedInput = h('input', { class: 'input', type: 'text', inputmode: 'url', autocomplete: 'off', placeholder: 'Paste the link here', 'aria-label': 'Blackbaud calendar link' });
-  const feedBtn = h('button', { class: 'btn btn-ink', type: 'submit' }, 'Connect');
-  const feedForm = h('form', { class: 'conn-form' }, feedInput, feedBtn);
-  feedForm.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    if (!feedInput.value.trim()) { feedInput.focus(); return; }
-    feedBtn.disabled = true;
-    feedBtn.textContent = 'Checking…';
-    try {
-      const out = await api(`/api/students/${s.id}/connections/blackbaud-ical`, { method: 'POST', body: { url: feedInput.value } });
-      Object.assign(s, out.student);
-      toast(`Blackbaud connected: found ${plural(out.found, 'assignment')}.`);
-      renderConnections();
-      loadChecklist(true);
-    } catch (err) {
-      toast(err.message, { error: true, ms: 6000 });
-      feedBtn.disabled = false;
-      feedBtn.textContent = 'Connect';
-    }
-  });
-  host.append(h('div', { class: 'conn' },
-    h('div', { class: 'conn-logo', style: { color: '#2D5C8C' } }, 'B'),
-    h('div', {},
-      h('h3', {}, 'Blackbaud'),
-      c.blackbaudIcal.connected
-        ? h('p', { class: 'how' }, `Reading Assignment Center from ${c.blackbaudIcal.host}.`)
-        : h('div', {},
-          h('p', {}, 'Takes about a minute, once. A parent can do it too.'),
-          h('ol', { class: 'steps' },
-            h('li', {}, 'Open your school’s Blackbaud site and go to Assignment Center.'),
-            h('li', {}, 'Click the calendar or “Subscribe” icon and copy the link it shows.'),
-            h('li', {}, 'Paste it here and press Connect.'))),
-      c.blackbaudIcal.connected ? null : feedForm),
-    h('div', { class: 'conn-side' },
-      status(c.blackbaudIcal.connected, c.blackbaudIcal.connected ? 'Connected' : 'Not connected'),
-      c.blackbaudIcal.connected ? disconnectBtn(s, 'blackbaud-ical', 'the Blackbaud feed') : null)));
+  // Blackbaud: sign in with username + password (default) or paste the calendar link
+  host.append(blackbaudCard(s, c));
 
   // Blackbaud SKY API
   if (state.config.blackbaudSky || c.blackbaudSky.connected) {
@@ -666,6 +631,88 @@ function renderConnections() {
     state.config.ai
       ? 'Duplicate matching: clear matches merge by rule; anything uncertain is checked by Corlia’s AI agent, which sees only assignment titles, classes, due dates and short descriptions.'
       : 'Duplicate matching: clear matches merge by rule. When unsure, Corlia keeps both entries rather than risk hiding one.'));
+}
+
+let bbTab = 'login';
+function blackbaudCard(s, c) {
+  const connected = c.blackbaudLogin.connected || c.blackbaudIcal.connected;
+  const side = h('div', { class: 'conn-side' }, status(connected, connected ? 'Connected' : 'Not connected'));
+  const body = h('div', {}, h('h3', {}, 'Blackbaud'));
+  const card = h('div', { class: 'conn' }, h('div', { class: 'conn-logo', style: { color: '#2D5C8C' } }, 'B'), body, side);
+
+  if (c.blackbaudLogin.connected) {
+    body.append(h('p', { class: 'how' }, `Signed in as ${c.blackbaudLogin.username} at ${c.blackbaudLogin.host}. Corlia’s agent signs in by itself to check for new work.`));
+    side.append(disconnectBtn(s, 'blackbaud-login', 'Blackbaud'));
+    return card;
+  }
+  if (c.blackbaudIcal.connected) {
+    body.append(h('p', { class: 'how' }, `Reading Assignment Center from ${c.blackbaudIcal.host}.`));
+    side.append(disconnectBtn(s, 'blackbaud-ical', 'the Blackbaud feed'));
+    return card;
+  }
+
+  const busy = (btn, on, label) => { btn.disabled = on; btn.textContent = on ? 'Checking…' : label; };
+  const done = (out) => {
+    Object.assign(s, out.student);
+    toast(`Blackbaud connected: found ${plural(out.found, 'assignment')}.`);
+    renderConnections();
+    loadChecklist(true);
+  };
+
+  // sign-in form
+  const school = h('input', { class: 'input', name: 'school', autocomplete: 'off', autocapitalize: 'none', spellcheck: false, placeholder: 'yourschool.myschoolapp.com', 'aria-label': 'School Blackbaud address' });
+  const user = h('input', { class: 'input', name: 'username', autocomplete: 'username', autocapitalize: 'none', spellcheck: false, placeholder: 'Blackbaud username', 'aria-label': 'Blackbaud username' });
+  const pass = h('input', { class: 'input', type: 'password', name: 'password', autocomplete: 'current-password', placeholder: 'Password', 'aria-label': 'Blackbaud password' });
+  const loginBtn = h('button', { class: 'btn btn-ink', type: 'submit' }, 'Connect');
+  const loginForm = h('form', { class: 'bb-login' }, school, user, pass, loginBtn);
+  loginForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    for (const el of [school, user, pass]) if (!el.value.trim()) { el.focus(); return; }
+    busy(loginBtn, true, 'Connect');
+    try {
+      done(await api(`/api/students/${s.id}/connections/blackbaud-login`, { method: 'POST', body: { school: school.value, username: user.value, password: pass.value } }));
+    } catch (err) {
+      toast(err.message, { error: true, ms: 8000 });
+      busy(loginBtn, false, 'Connect');
+    }
+  });
+
+  // calendar-link form
+  const feedInput = h('input', { class: 'input', type: 'text', inputmode: 'url', autocomplete: 'off', placeholder: 'Paste the link here', 'aria-label': 'Blackbaud calendar link' });
+  const feedBtn = h('button', { class: 'btn btn-ink', type: 'submit' }, 'Connect');
+  const feedForm = h('form', { class: 'conn-form' }, feedInput, feedBtn);
+  feedForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!feedInput.value.trim()) { feedInput.focus(); return; }
+    busy(feedBtn, true, 'Connect');
+    try {
+      done(await api(`/api/students/${s.id}/connections/blackbaud-ical`, { method: 'POST', body: { url: feedInput.value } }));
+    } catch (err) {
+      toast(err.message, { error: true, ms: 6000 });
+      busy(feedBtn, false, 'Connect');
+    }
+  });
+
+  const tabBtn = (key, label) => h('button', {
+    type: 'button', class: `bb-tab${bbTab === key ? ' on' : ''}`, 'aria-pressed': String(bbTab === key),
+    onclick: () => { bbTab = key; renderConnections(); },
+  }, label);
+  body.append(h('div', { class: 'bb-tabs' }, tabBtn('login', 'Sign in'), tabBtn('link', 'Calendar link')));
+  if (bbTab === 'login') {
+    body.append(
+      h('p', {}, 'Sign in with the same username and password you use for Blackbaud. Corlia’s agent uses them to check Assignment Center for you. It only reads, and your password is stored encrypted.'),
+      loginForm,
+      h('p', { class: 'how' }, 'If your school signs in through Google or Microsoft, use Calendar link instead.'));
+  } else {
+    body.append(
+      h('p', {}, 'Works at every school. A parent can do it too.'),
+      h('ol', { class: 'steps' },
+        h('li', {}, 'Open your school’s Blackbaud site and go to Assignment Center.'),
+        h('li', {}, 'Click the calendar or “Subscribe” icon and copy the link it shows.'),
+        h('li', {}, 'Paste it here and press Connect.')),
+      feedForm);
+  }
+  return card;
 }
 
 function status(on, label) {

@@ -55,6 +55,43 @@ function fakeIdToken(a) {
   return [b64({ alg: 'RS256' }), b64({ iss: 'https://accounts.google.com', aud: process.env.GOOGLE_CLIENT_ID, sub: a.sub, email: a.email, email_verified: true, name: a.name, iat: now, exp: now + 3600 }), 'sig'].join('.');
 }
 
+const mdyt = (d) => `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()} ${((d.getHours() + 11) % 12) + 1}:${String(d.getMinutes()).padStart(2, '0')} ${d.getHours() < 12 ? 'AM' : 'PM'}`;
+
+/** A fake Blackbaud school site (lakeside.myschoolapp.com) for username + password sign-in. */
+export const blackbaudSite = {
+  username: 'maya.chen', password: 'correct-horse-9',
+  signIns: 0, sessions: new Set(),
+  rows: () => [
+    { assignment_index_id: 9001, short_description: 'Enzyme Lab Write-Up', long_description: '<p>Lab report on catalase, graph required.</p>', groupname: 'AP Bio (2)', date_due: mdyt(day(1, 8, 0)), assignment_status: -1 },
+    { assignment_index_id: 9002, short_description: 'PS 12 &ndash; derivatives', groupname: 'Calculus AB', date_due: mdyt(day(2, 8, 0)), assignment_status: -1 },
+    { assignment_index_id: 9003, short_description: 'Bring signed permission slip', groupname: 'Advisory', date_due: mdyt(day(1, 8, 0)), assignment_status: 1 },
+    { assignment_index_id: 9004, short_description: 'Chem Ch. 9 Worksheet', groupname: 'Chemistry Honors', date_due: mdyt(day(4, 8, 0)), assignment_status: 0 },
+  ],
+};
+
+async function fakeBlackbaud(url, init, json) {
+  if (url.hostname === 'sso.myschoolapp.com') return new Response(null, { status: 302, headers: { location: 'https://app.blackbaud.com/signin' } });
+  if (url.hostname !== 'lakeside.myschoolapp.com') return new Response('nf', { status: 404 });
+  if (url.pathname === '/api/SignIn' && init?.method === 'POST') {
+    const b = JSON.parse(init.body);
+    if (b.Username !== blackbaudSite.username || b.Password !== blackbaudSite.password) return json({ LoginSuccessful: false });
+    blackbaudSite.signIns++;
+    const t = `t${blackbaudSite.signIns}x${Math.random().toString(36).slice(2)}`;
+    blackbaudSite.sessions.add(t);
+    const headers = new Headers({ 'content-type': 'application/json' });
+    headers.append('set-cookie', `t=${t}; path=/; secure; HttpOnly`);
+    headers.append('set-cookie', 'bridge=abc; path=/');
+    return new Response(JSON.stringify({ LoginSuccessful: true, CurrentUserId: 4242 }), { headers });
+  }
+  if (url.pathname === '/api/DataDirect/AssignmentCenterAssignments/') {
+    const t = /(?:^|; )t=([^;]+)/.exec(new Headers(init?.headers).get('cookie') || '')?.[1];
+    if (!t || !blackbaudSite.sessions.has(t)) return new Response(null, { status: 302, headers: { location: '/app' } });
+    if (url.searchParams.get('format') !== 'json' || !url.searchParams.get('dateStart')) return json({ error: 'bad' }, 400);
+    return json(blackbaudSite.rows());
+  }
+  return new Response('nf', { status: 404 });
+}
+
 export function installFakeFetch({ g = googleData(), ics: icsText = blackbaudIcs(), onAnthropic } = {}) {
   const real = globalThis.fetch;
   const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -73,6 +110,7 @@ export function installFakeFetch({ g = googleData(), ics: icsText = blackbaudIcs
       if (m) return json({ studentSubmissions: g.subs[m[1]] || [] });
       return json({ error: 'nf' }, 404);
     }
+    if (url.hostname.endsWith('.myschoolapp.com')) return fakeBlackbaud(url, init, json);
     if (url.hostname === 'school.myschoolapp.example.com') return new Response(icsText, { headers: { 'content-type': 'text/calendar' } });
     if (url.hostname === 'api.anthropic.com' && onAnthropic) return onAnthropic(url, init);
     return real(input, init);

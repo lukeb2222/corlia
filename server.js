@@ -7,6 +7,8 @@ import * as db from './src/db.js';
 import * as auth from './src/auth.js';
 import * as google from './src/connectors/googleClassroom.js';
 import * as blackbaud from './src/connectors/blackbaud.js';
+import * as bbLogin from './src/connectors/blackbaudLogin.js';
+import { encrypt } from './src/secrets.js';
 import { syncStudent, startScheduler } from './src/agent.js';
 import { buildChecklist, serialize } from './src/checklist.js';
 import { renderChecklistPdf } from './src/pdf.js';
@@ -71,6 +73,7 @@ function connectionSummary(s) {
   return {
     google: { connected: Boolean(c.google?.refreshToken || c.google?.accessToken), connectedAt: c.google?.connectedAt || null },
     blackbaudIcal: { connected: Boolean(c.blackbaud?.icalUrl), host: c.blackbaud?.icalUrl ? new URL(c.blackbaud.icalUrl).hostname : null },
+    blackbaudLogin: { connected: Boolean(c.blackbaud?.login), host: c.blackbaud?.login?.host || null, username: c.blackbaud?.login?.username || null },
     blackbaudSky: { connected: Boolean(c.blackbaud?.sky?.refreshToken), userId: c.blackbaud?.skyUserId || null },
   };
 }
@@ -494,6 +497,33 @@ app.post('/api/students/:studentId/connections/blackbaud-sky-user', auth.require
   res.json({ student: studentCard(s, req.user, req) });
 });
 
+// Blackbaud username + password. We sign in once to check, then save the
+// password encrypted so the agent can sign in on its own at every sync.
+const bbLoginTries = new Map();
+app.post('/api/students/:studentId/connections/blackbaud-login', auth.requireUser, wrap(async (req, res) => {
+  const s = studentParam(req, res);
+  if (!s) return;
+  const t = bbLoginTries.get(s.id) || { n: 0, reset: Date.now() + 15 * 60_000 };
+  if (t.reset < Date.now()) Object.assign(t, { n: 0, reset: Date.now() + 15 * 60_000 });
+  if (++t.n > 6) return bad(res, 'Too many tries. Wait 15 minutes so Blackbaud doesn’t lock the account.', 429);
+  bbLoginTries.set(s.id, t);
+  const username = str(req.body.username, 120);
+  const password = typeof req.body.password === 'string' ? req.body.password.slice(0, 200) : '';
+  try {
+    const host = bbLogin.schoolHost(req.body.school);
+    bbLogin.forgetSession(host, username);
+    const items = await bbLogin.fetchWithLogin({ host, username, password });
+    s.connections.blackbaud = { ...(s.connections.blackbaud || {}), login: { host, username, password: encrypt(password), connectedAt: new Date().toISOString() } };
+    delete s.connections.blackbaud.icalUrl; // one Blackbaud source at a time, so nothing is listed twice
+    db.save();
+    bbLoginTries.delete(s.id);
+    const summary = await syncStudent(s);
+    res.json({ found: items.length, summary, student: studentCard(s, req.user, req) });
+  } catch (err) {
+    bad(res, err.message);
+  }
+}));
+
 // Blackbaud Assignment Center calendar feed. We fetch it once to make sure it works before saving.
 app.post('/api/students/:studentId/connections/blackbaud-ical', auth.requireUser, wrap(async (req, res) => {
   const s = studentParam(req, res);
@@ -503,6 +533,7 @@ app.post('/api/students/:studentId/connections/blackbaud-ical', auth.requireUser
     url = blackbaud.validateFeedUrl(req.body.url);
     const items = await blackbaud.fetchIcalItems(url);
     s.connections.blackbaud = { ...(s.connections.blackbaud || {}), icalUrl: url };
+    delete s.connections.blackbaud.login;
     db.save();
     const summary = await syncStudent(s);
     res.json({ found: items.length, summary, student: studentCard(s, req.user, req) });
@@ -520,6 +551,10 @@ app.delete('/api/students/:studentId/connections/:kind', auth.requireUser, (req,
     if (req.user.role !== 'student') return bad(res, 'Only the student can disconnect their Google account', 403);
     delete c.google;
   } else if (kind === 'blackbaud-ical') { if (c.blackbaud) delete c.blackbaud.icalUrl; }
+  else if (kind === 'blackbaud-login') {
+    if (c.blackbaud?.login) bbLogin.forgetSession(c.blackbaud.login.host, c.blackbaud.login.username);
+    if (c.blackbaud) delete c.blackbaud.login;
+  }
   else if (kind === 'blackbaud-sky') { if (c.blackbaud) { delete c.blackbaud.sky; delete c.blackbaud.skyUserId; } }
   else return bad(res, 'Unknown connection', 404);
   db.save();

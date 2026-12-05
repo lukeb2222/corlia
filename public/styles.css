@@ -258,6 +258,10 @@ textarea.input { height: auto; min-height: 84px; padding: 11px 14px; resize: ver
 .code-line { margin-top: 10px; font-size: 13px; color: var(--muted); }
 .linkish { border: 0; background: none; padding: 0; font: inherit; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .code-line .mono { color: var(--ink); letter-spacing: .1em; }
+.bb-tabs { display: inline-flex; gap: 4px; padding: 3px; margin: 6px 0 12px; border-radius: 999px; background: var(--paper-2); }
+.bb-tab { border: 0; background: none; padding: 6px 14px; border-radius: 999px; font: inherit; font-size: 13px; color: var(--ink-2); cursor: pointer; transition: background .25s var(--ease-out), color .2s; }
+.bb-tab.on { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px rgba(27, 34, 51, .12); }
+.bb-login { display: grid; grid-template-columns: 1.3fr 1fr 1fr auto; gap: 8px; margin: 12px 0 4px; }
 .steps { margin: 10px 0 14px; padding: 0; list-style: none; counter-reset: step; display: grid; gap: 8px; }
 .steps li { counter-increment: step; display: grid; grid-template-columns: 22px 1fr; gap: 8px; font-size: 14px; color: var(--ink-2); }
 .steps li::before { content: counter(step); font-family: var(--mono); font-size: 11px; width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--line-strong); display: grid; place-items: center; color: var(--ink); }
@@ -495,6 +499,7 @@ dialog.closing::backdrop { animation: fade .25s reverse forwards; }
   .conn { grid-template-columns: 1fr; }
   .conn-side { justify-items: start; }
   .conn-form { flex-direction: column; }
+  .bb-login { grid-template-columns: 1fr; }
   .details-inner { padding-left: 0; }
   .row-2, .two { grid-template-columns: 1fr; }
 }

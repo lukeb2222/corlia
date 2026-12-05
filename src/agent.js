@@ -6,6 +6,8 @@
 import * as db from './db.js';
 import * as google from './connectors/googleClassroom.js';
 import * as blackbaud from './connectors/blackbaud.js';
+import * as bbLogin from './connectors/blackbaudLogin.js';
+import { decrypt } from './secrets.js';
 import { mergeItems } from './merge.js';
 import { judgeDuplicates } from './ai.js';
 
@@ -14,6 +16,8 @@ async function collect(student) {
   const jobs = [];
   if (c.google?.refreshToken || c.google?.accessToken) jobs.push(['google', () => google.fetchItems(student)]);
   if (c.blackbaud?.icalUrl) jobs.push(['blackbaud-ical', () => blackbaud.fetchIcalItems(c.blackbaud.icalUrl)]);
+  const L = c.blackbaud?.login;
+  if (L) jobs.push(['blackbaud-login', () => bbLogin.fetchWithLogin({ host: L.host, username: L.username, password: decrypt(L.password) })]);
   if (c.blackbaud?.sky?.refreshToken) jobs.push(['blackbaud-sky', () => blackbaud.fetchSkyItems(student)]);
 
   const results = await Promise.allSettled(jobs.map(([, fn]) => fn()));
