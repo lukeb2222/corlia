@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Corlia — sign in</title>
+  <meta name="description" content="Corlia gathers homework from Blackbaud and Google Classroom into one checklist for students and parents.">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="/fonts/instrument-serif/files/instrument-serif-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <main class="auth">
+    <section class="auth-story">
+      <a class="brand rise" href="/login" style="--i:0">
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#1B2233"/><path class="arc" d="M23.5 9.5A9.5 9.5 0 1 0 23.5 22.5" fill="none" stroke="#D9573B" stroke-width="3" stroke-linecap="round"/><path class="tick" d="M11.5 16.5L15 20l6.5-7.5" fill="none" stroke="#F4EFE6" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span class="brand-name">Corlia</span>
+      </a>
+
+      <div>
+        <h1 class="rise" style="--i:1">Every assignment. <em>One</em> quiet list.</h1>
+        <p class="lede rise" style="--i:2">Corlia reads Blackbaud and Google Classroom for you, folds the duplicates together, and hands students and parents the same clear checklist, on screen or on paper.</p>
+
+        <div class="merge rise" style="--i:3" aria-hidden="true">
+          <div class="slip a">
+            <div class="eyebrow"><span class="src-dot" style="background:#3F7D58"></span>Google Classroom</div>
+            <b>Lab Report: Enzyme Activity</b><div class="muted">AP Biology · Period 2</div>
+          </div>
+          <div class="slip b">
+            <div class="eyebrow"><span class="src-dot" style="background:#2D5C8C"></span>Blackbaud</div>
+            <b>Enzyme Lab Write-Up</b><div class="muted">AP Bio (2)</div>
+          </div>
+          <div class="slip c">
+            <div class="row"><span class="box"></span><div><b>Lab Report: Enzyme Activity</b><div class="muted">AP Biology · due tomorrow, 8:00</div></div></div>
+          </div>
+          <div class="merge-caption mono">2 sources → 1 task</div>
+        </div>
+      </div>
+
+      <div class="auth-foot rise" style="--i:4">
+        <span>Blackbaud</span><span>Google Classroom</span><span>Printable checklists</span>
+      </div>
+    </section>
+
+    <section class="auth-panel">
+      <div class="auth-card" id="card"></div>
+    </section>
+  </main>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+  <script type="module" src="/login.js"></script>
+</body>
+</html>

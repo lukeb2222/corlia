@@ -1,0 +1,44 @@
+# Corlia
+
+All of a student's homework from **Blackbaud** and **Google Classroom** on one checklist, with duplicates merged. There's a student dashboard and a parent dashboard, and both can print a branded PDF checklist.
+
+## Run it
+
+```bash
+npm install
+```
+
+```bash
+cp .env.example .env
+```
+
+```bash
+npm start
+```
+
+Open http://localhost:3000 and create a student account. On a second account choose **Parent**, then enter the student's family code (found on the student's **Family** page).
+
+Tests: `npm test`
+
+## How it works
+
+**Sources**
+- **Google Classroom**: the student signs in with Google (read-only scopes). Corlia reads active courses, coursework, and whether each item has been turned in.
+- **Blackbaud, Assignment Center feed** (recommended): paste the calendar feed link from Assignment Center. This works for students and parents with no developer setup.
+- **Blackbaud, SKY API** (optional): OAuth sign-in plus the student's Blackbaud user ID. Blackbaud only lets the student or their parent read a student's assignments. Field names differ between School API versions, so check the mapping in `src/connectors/blackbaud.js` against your school's data before relying on it.
+- **Typed in**: students and parents can both add assignments by hand. If a typed-in assignment later appears in Classroom or Blackbaud, it merges with the synced one and keeps its checkmark.
+
+**The agent** (`src/agent.js`) runs every `SYNC_INTERVAL_MINUTES` and whenever someone presses **Sync now**:
+1. It pulls every connected source.
+2. It updates items it already knows.
+3. It scores new items against existing ones by title, class, and due date (`src/dedupe.js`). Clear matches merge automatically. Different numbered work (Problem Set 11 vs 12) never merges.
+4. It sends uncertain pairs to Claude in one batched request (`src/ai.js`). Claude sees only titles, class names, due dates, and a short description. Without an API key, uncertain items stay separate, because a duplicate row is better than a hidden assignment.
+5. If an item disappears from a source that synced successfully, the agent archives it. A source that fails to sync never removes anything.
+
+**Checklist**: checking an item off on either dashboard updates both. Parents can also mark work as *reviewed*. The PDF (`src/pdf.js`) uses the same fonts and colours as the app. The parent version adds an initials column and a sign-off box.
+
+## Production notes
+- Data lives in `data/corlia.json`. Back it up, or swap `src/db.js` for a real database when you outgrow a single server.
+- Set `NODE_ENV=production` and serve over HTTPS so session cookies are marked `Secure`.
+- Set `TZ` to the school's time zone so due dates land on the right day.
+- Google's Classroom scopes need app verification before people outside your Google Workspace can use them.

@@ -1,0 +1,67 @@
+// Test-only fixtures: realistic Google Classroom API + Blackbaud iCal responses.
+// Installs a fake global fetch so connector code runs exactly as in production.
+
+const day = (n, h = 23, m = 59) => { const d = new Date(); d.setDate(d.getDate() + n); d.setHours(h, m, 0, 0); return d; };
+const gDate = (d) => ({ dueDate: { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() }, dueTime: { hours: d.getUTCHours(), minutes: d.getUTCMinutes() } });
+const ics = (d) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+
+export function googleData() {
+  return {
+    courses: [
+      { id: 'c1', name: 'AP Biology', section: 'Period 2' },
+      { id: 'c2', name: 'AP Calculus AB' },
+      { id: 'c3', name: 'English 11 Honors' },
+      { id: 'c4', name: 'US History', section: 'Period 4' },
+    ],
+    work: {
+      c1: [{ id: 'w1', title: 'Lab Report: Enzyme Activity', description: 'Write up the catalase lab with a graph.', ...gDate(day(1, 8, 0)), alternateLink: 'https://classroom.google.com/c/c1/a/w1', maxPoints: 50 }],
+      c2: [
+        { id: 'w2', title: 'Problem Set 12 (Derivatives)', ...gDate(day(2, 8, 0)), alternateLink: 'https://classroom.google.com/c/c2/a/w2' },
+        { id: 'w3', title: 'Problem Set 11 (Limits)', ...gDate(day(-1, 8, 0)), alternateLink: 'https://classroom.google.com/c/c2/a/w3' },
+      ],
+      c3: [{ id: 'w4', title: 'Gatsby Essay – Final Draft', ...gDate(day(5)), alternateLink: 'https://classroom.google.com/c/c3/a/w4' }],
+      c4: [
+        { id: 'w5', title: 'Chapter 7 Reading Questions', ...gDate(day(0)), alternateLink: 'https://classroom.google.com/c/c4/a/w5' },
+        { id: 'w6', title: 'Museum Reflection', ...gDate(day(-1)), alternateLink: 'https://classroom.google.com/c/c4/a/w6' },
+      ],
+    },
+    subs: { c4: [{ courseWorkId: 'w6', state: 'TURNED_IN' }] },
+  };
+}
+
+export function blackbaudIcs() {
+  const ev = (uid, summary, d, desc = '') => [
+    'BEGIN:VEVENT', `UID:${uid}`, `DTSTAMP:${ics(new Date())}`, `DTSTART:${ics(d)}`, `SUMMARY:${summary}`,
+    desc ? `DESCRIPTION:${desc}` : null, 'END:VEVENT'].filter(Boolean).join('\r\n');
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Blackbaud//Assignment Center//EN',
+    ev('bb-1', 'AP Bio (2): Enzyme Lab Write-Up', day(1, 8, 0), 'Lab report on catalase\\, graph required.'),
+    ev('bb-2', 'Calculus AB: PS 12 – derivatives', day(2, 8, 0), 'p.214 #1-30 odd'),
+    ev('bb-3', 'English 11H: The Great Gatsby essay (final)', day(5)),
+    ev('bb-4', 'Advisory: Bring signed permission slip', day(1, 8, 0)),
+    ev('bb-5', 'Chemistry Honors: Chem Ch. 9 Worksheet', day(4, 8, 0)),
+    ev('bb-6', 'English 11H: Read Act II', day(2, 8, 0)),
+    ev('bb-7', 'Calculus AB: Problem Set 11 – Limits', day(-1, 8, 0)),
+    'END:VCALENDAR'].join('\r\n');
+}
+
+export function installFakeFetch({ g = googleData(), ics: icsText = blackbaudIcs(), onAnthropic } = {}) {
+  const real = globalThis.fetch;
+  const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(typeof input === 'string' ? input : input.url);
+    if (url.hostname === 'oauth2.googleapis.com') return json({ access_token: 'tok', expires_in: 3600, refresh_token: 'refresh' });
+    if (url.hostname === 'classroom.googleapis.com') {
+      const p = url.pathname;
+      if (p === '/v1/courses') return json({ courses: g.courses });
+      let m = p.match(/^\/v1\/courses\/(\w+)\/courseWork$/);
+      if (m) return json({ courseWork: g.work[m[1]] || [] });
+      m = p.match(/^\/v1\/courses\/(\w+)\/courseWork\/-\/studentSubmissions$/);
+      if (m) return json({ studentSubmissions: g.subs[m[1]] || [] });
+      return json({ error: 'nf' }, 404);
+    }
+    if (url.hostname === 'school.myschoolapp.example.com') return new Response(icsText, { headers: { 'content-type': 'text/calendar' } });
+    if (url.hostname === 'api.anthropic.com' && onAnthropic) return onAnthropic(url, init);
+    return real(input, init);
+  };
+  return () => { globalThis.fetch = real; };
+}
