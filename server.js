@@ -25,6 +25,8 @@ app.use((req, res, next) => {
   next();
 });
 
+app.get('/healthz', (req, res) => res.json({ ok: true }));
+
 // ---------- static ----------
 app.use('/fonts', express.static(path.resolve('node_modules/@fontsource'), { maxAge: '30d', fallthrough: false }));
 app.use(express.static(path.resolve('public'), { index: false, extensions: ['html'] }));

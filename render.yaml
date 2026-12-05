@@ -1,0 +1,32 @@
+# Render Blueprint: Dashboard → New → Blueprint → pick this repo.
+services:
+  - type: web
+    name: corlia
+    runtime: node
+    plan: starter            # needed for the persistent disk below (about $7/month)
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /healthz
+    autoDeploy: true
+    disk:
+      name: corlia-data
+      mountPath: /var/data   # accounts, assignments and sessions live here
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: CORLIA_DATA_DIR
+        value: /var/data
+      - key: TZ
+        value: America/New_York   # change to your school's time zone
+      - key: SYNC_INTERVAL_MINUTES
+        value: "30"
+      # Optional: fill these in when you have them (Render asks during setup)
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false

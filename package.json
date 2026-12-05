@@ -1,7 +1,7 @@
 {
   "name": "corlia",
   "version": "1.0.0",
-  "description": "Corlia — unified homework dashboard for students and parents",
+  "description": "Corlia \u2014 unified homework dashboard for students and parents",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
@@ -19,5 +19,8 @@
     "pdfkit": "^0.21.0"
   },
   "type": "module",
-  "private": true
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  }
 }

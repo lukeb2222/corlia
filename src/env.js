@@ -9,3 +9,6 @@ if (fs.existsSync(file)) {
     if (m && !(m[1] in process.env)) process.env[m[1]] = m[2].replace(/^(["'])(.*)\1$/, '$2');
   }
 }
+
+// On Render, the public URL is provided automatically.
+if (!process.env.BASE_URL && process.env.RENDER_EXTERNAL_URL) process.env.BASE_URL = process.env.RENDER_EXTERNAL_URL;

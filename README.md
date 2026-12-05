@@ -20,6 +20,16 @@ Open http://localhost:3000 and create a student account. On a second account cho
 
 Tests: `npm test`
 
+## Deploy (Render)
+
+1. On https://render.com, sign in with GitHub and give Render access to this repository.
+2. Click **New → Blueprint** and pick this repository. Render reads `render.yaml`.
+3. Leave the Google and Anthropic keys blank for now if you don't have them yet, then click **Apply**.
+4. After a few minutes the app is live at `https://corlia-XXXX.onrender.com`.
+
+The Starter plan (about $7/month) is needed because Corlia stores accounts and assignments on a persistent disk. Free instances lose their data on every restart.
+When you add Google sign-in, set the OAuth redirect URI to `https://YOUR-URL/auth/google/callback`.
+
 ## How it works
 
 **Sources**
