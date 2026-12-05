@@ -136,7 +136,8 @@ textarea.input { height: auto; min-height: 84px; padding: 11px 14px; resize: ver
 }
 
 /* ───────── toasts ───────── */
-.toasts { position: fixed; left: 24px; bottom: 24px; z-index: 90; display: grid; gap: 8px; }
+[hidden] { display: none !important; }
+.toasts { position: fixed; left: 24px; bottom: 24px; z-index: 90; display: grid; gap: 8px; max-width: calc(100vw - 48px); }
 .toast {
   display: flex; align-items: center; gap: 12px;
   max-width: 420px; padding: 12px 16px;
@@ -237,6 +238,29 @@ textarea.input { height: auto; min-height: 84px; padding: 11px 14px; resize: ver
 .two { display: grid; grid-template-columns: 1fr 1.6fr; gap: 10px; }
 .form-error { min-height: 20px; color: var(--vermilion); font-size: 13.5px; }
 .swap-enter { animation: rise .6s var(--ease-out); }
+.btn-google {
+  display: flex; justify-content: center; gap: 10px; height: 46px; width: 100%;
+  background: var(--card); border: 1px solid var(--line-strong); color: var(--ink); font-weight: 500; text-decoration: none;
+}
+.btn-google:hover { border-color: var(--ink); }
+.google-note { margin: 10px 0 0; font-size: 12.5px; color: var(--muted); line-height: 1.45; }
+.or { display: flex; align-items: center; gap: 12px; margin: 22px 0 18px; color: var(--muted); font-size: 12px; font-family: var(--mono); text-transform: uppercase; letter-spacing: .08em; }
+.or::before, .or::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+
+/* parent invite card */
+.invite-card { display: grid; grid-template-columns: auto 1fr; gap: 28px; align-items: center; margin: 26px 0; padding: 26px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); }
+.invite-qr { width: 156px; height: 156px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); }
+.invite-qr img { width: 100%; height: 100%; display: block; }
+.invite-card h3 { font-family: var(--serif); font-weight: 400; font-size: 26px; margin: 4px 0 6px; line-height: 1.1; }
+.invite-card p { margin: 0 0 16px; color: var(--ink-2); max-width: 46ch; }
+.invite-link { font-family: var(--mono); font-size: 12.5px; color: var(--muted); word-break: break-all; margin: 0 0 14px; }
+.invite-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.code-line { margin-top: 10px; font-size: 13px; color: var(--muted); }
+.linkish { border: 0; background: none; padding: 0; font: inherit; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.code-line .mono { color: var(--ink); letter-spacing: .1em; }
+.steps { margin: 10px 0 14px; padding: 0; list-style: none; counter-reset: step; display: grid; gap: 8px; }
+.steps li { counter-increment: step; display: grid; grid-template-columns: 22px 1fr; gap: 8px; font-size: 14px; color: var(--ink-2); }
+.steps li::before { content: counter(step); font-family: var(--mono); font-size: 11px; width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--line-strong); display: grid; place-items: center; color: var(--ink); }
 
 /* ═════════════════════════ DASHBOARD ═════════════════════════ */
 .top {
@@ -454,6 +478,11 @@ dialog.closing::backdrop { animation: fade .25s reverse forwards; }
   .auth { grid-template-columns: 1fr; }
   .auth-story { border-right: 0; border-bottom: 1px solid var(--line); padding: 28px 24px 36px; gap: 28px; }
   .merge { display: none; }
+  body.invited .auth-story { display: none; }
+  .toasts { left: 16px; right: 16px; bottom: 16px; max-width: none; }
+  .toast { max-width: none; }
+  .auth-panel { padding: 32px 22px 48px; align-items: start; }
+  .invite-card { grid-template-columns: 1fr; justify-items: start; padding: 22px; }
   .top { grid-template-columns: auto 1fr; padding: 0 18px; height: auto; min-height: 60px; row-gap: 0; }
   .nav { grid-column: 1 / -1; grid-row: 2; justify-content: flex-start; gap: 20px; padding: 4px 0 10px; overflow-x: auto; }
   .who { display: none; }

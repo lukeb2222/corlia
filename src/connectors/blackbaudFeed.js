@@ -6,7 +6,9 @@ import { parseIcal } from './ical.js';
 export function validateFeedUrl(raw) {
   let url;
   try {
-    url = new URL(String(raw).trim().replace(/^webcal:\/\//i, 'https://'));
+    let text = String(raw ?? '').trim().replace(/^webcals?:\/\//i, 'https://');
+    if (text && !/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) text = `https://${text}`;
+    url = new URL(text);
   } catch {
     throw new Error('That does not look like a valid feed link');
   }

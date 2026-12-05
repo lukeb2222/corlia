@@ -44,12 +44,26 @@ export function blackbaudIcs() {
     'END:VCALENDAR'].join('\r\n');
 }
 
+const CLASSROOM = 'https://www.googleapis.com/auth/classroom.courses.readonly https://www.googleapis.com/auth/classroom.coursework.me.readonly';
+
+/** What Google's token endpoint answers. Tests may change these fields between calls. */
+export const googleAccount = { sub: 'g-1001', email: 'maya.chen@lakeside.example.org', name: 'Maya Chen', scope: `openid email profile ${CLASSROOM}` };
+
+function fakeIdToken(a) {
+  const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const now = Math.floor(Date.now() / 1000);
+  return [b64({ alg: 'RS256' }), b64({ iss: 'https://accounts.google.com', aud: process.env.GOOGLE_CLIENT_ID, sub: a.sub, email: a.email, email_verified: true, name: a.name, iat: now, exp: now + 3600 }), 'sig'].join('.');
+}
+
 export function installFakeFetch({ g = googleData(), ics: icsText = blackbaudIcs(), onAnthropic } = {}) {
   const real = globalThis.fetch;
   const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
   globalThis.fetch = async (input, init) => {
     const url = new URL(typeof input === 'string' ? input : input.url);
-    if (url.hostname === 'oauth2.googleapis.com') return json({ access_token: 'tok', expires_in: 3600, refresh_token: 'refresh' });
+    if (url.hostname === 'oauth2.googleapis.com') {
+      const a = googleAccount;
+      return json({ access_token: 'tok', expires_in: 3600, refresh_token: 'refresh', scope: a.scope, ...(a.scope.includes('openid') && { id_token: fakeIdToken(a) }) });
+    }
     if (url.hostname === 'classroom.googleapis.com') {
       const p = url.pathname;
       if (p === '/v1/courses') return json({ courses: g.courses });

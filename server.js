@@ -2,6 +2,7 @@ import './src/env.js';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import express from 'express';
+import QRCode from 'qrcode';
 import * as db from './src/db.js';
 import * as auth from './src/auth.js';
 import * as google from './src/connectors/googleClassroom.js';
@@ -74,18 +75,75 @@ function connectionSummary(s) {
   };
 }
 
-function studentCard(s, viewer) {
+function studentCard(s, viewer, req) {
   return {
     ...auth.publicUser(s),
     lastSyncAt: s.lastSyncAt || null,
     lastSyncErrors: s.lastSyncErrors || [],
     connections: connectionSummary(s),
     familyCode: viewer.role === 'student' ? s.familyCode : undefined,
+    inviteUrl: viewer.role === 'student' && req ? inviteUrl(req, s) : undefined,
     parents: viewer.role === 'student'
       ? db.users().filter((u) => u.role === 'parent' && (u.studentIds || []).includes(s.id)).map((p) => ({ id: p.id, name: p.name }))
       : undefined,
   };
 }
+
+// ---------- family invites ----------
+const normCode = (c) => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+const studentByCode = (c) => {
+  const code = normCode(c);
+  return code.length === 8 ? db.users().find((u) => u.role === 'student' && u.familyCode?.replace('-', '') === code) || null : null;
+};
+/** Link a parent to the student whose family code this is. Returns the student, or null. */
+function acceptInvite(user, code) {
+  if (user.role !== 'parent' || !code) return null;
+  const student = studentByCode(code);
+  if (!student) return null;
+  user.studentIds = [...new Set([...(user.studentIds || []), student.id])];
+  return student;
+}
+const afterLogin = (user, linked) => (linked ? `/parent?linked=${encodeURIComponent(linked.name)}` : `/${user.role}`);
+const origin = (req) => (process.env.BASE_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
+const inviteUrl = (req, s) => `${origin(req)}/join/${s.familyCode.replace('-', '')}`;
+
+// Light brake on guessing family codes.
+const codeLookups = new Map();
+function tooManyLookups(req) {
+  const now = Date.now();
+  const a = codeLookups.get(req.ip) || { n: 0, reset: now + 10 * 60_000 };
+  if (a.reset < now) { a.n = 0; a.reset = now + 10 * 60_000; }
+  a.n++;
+  codeLookups.set(req.ip, a);
+  return a.n > 40;
+}
+
+// Parent opens the invite link (usually on their phone).
+app.get('/join/:code', (req, res) => {
+  const code = normCode(req.params.code);
+  const u = auth.currentUser(req);
+  if (u?.role === 'student') return res.redirect('/student');
+  if (u?.role === 'parent') {
+    const linked = acceptInvite(u, code);
+    if (linked) db.save();
+    return res.redirect(linked ? afterLogin(u, linked) : '/parent?linkError=1#family');
+  }
+  res.redirect(`/login?mode=signup&role=parent&invite=${code}`);
+});
+
+app.get('/api/invite/:code', (req, res) => {
+  if (tooManyLookups(req)) return bad(res, 'Too many tries. Wait a few minutes.', 429);
+  const s = studentByCode(req.params.code);
+  if (!s) return bad(res, 'That invite link has expired. Ask for a new one.', 404);
+  res.json({ studentFirstName: s.name.trim().split(/\s+/)[0] });
+});
+
+app.get('/api/family/qr.svg', auth.requireUser, auth.requireRole('student'), wrap(async (req, res) => {
+  const svg = await QRCode.toString(inviteUrl(req, req.user), { type: 'svg', margin: 0, errorCorrectionLevel: 'M', color: { dark: '#1B2233', light: '#0000' } });
+  res.setHeader('Content-Type', 'image/svg+xml');
+  res.setHeader('Cache-Control', 'no-store');
+  res.send(svg);
+}));
 
 // ---------- auth ----------
 app.post('/api/signup', wrap(async (req, res) => {
@@ -109,9 +167,10 @@ app.post('/api/signup', wrap(async (req, res) => {
     user.studentIds = [];
   }
   db.users().push(user);
+  const linked = acceptInvite(user, req.body.invite);
   db.save();
   auth.createSession(res, user.id);
-  res.status(201).json({ user: auth.publicUser(user), redirect: `/${role}` });
+  res.status(201).json({ user: auth.publicUser(user), redirect: afterLogin(user, linked) });
 }));
 
 const loginAttempts = new Map();
@@ -121,6 +180,7 @@ app.post('/api/login', wrap(async (req, res) => {
   const a = loginAttempts.get(key) || { n: 0, until: 0 };
   if (a.until > Date.now()) return bad(res, 'Too many attempts. Try again in a few minutes.', 429);
   const user = db.userByEmail(email);
+  if (user && !user.passHash) return bad(res, 'This account signs in with Google. Use “Continue with Google”.', 401);
   if (!user || !auth.verifyPassword(req.body.password || '', user.passHash)) {
     a.n++;
     if (a.n >= 8) { a.until = Date.now() + 5 * 60_000; a.n = 0; }
@@ -128,8 +188,10 @@ app.post('/api/login', wrap(async (req, res) => {
     return bad(res, 'That email and password don’t match', 401);
   }
   loginAttempts.delete(key);
+  const linked = acceptInvite(user, req.body.invite);
+  if (linked) db.save();
   auth.createSession(res, user.id);
-  res.json({ user: auth.publicUser(user), redirect: `/${user.role}` });
+  res.json({ user: auth.publicUser(user), redirect: afterLogin(user, linked) });
 }));
 
 app.post('/api/logout', (req, res) => {
@@ -148,17 +210,17 @@ app.get('/api/config', (req, res) => {
 app.get('/api/me', auth.requireUser, (req, res) => {
   const u = req.user;
   const students = u.role === 'student' ? [u] : (u.studentIds || []).map(db.userById).filter(Boolean);
-  res.json({ user: auth.publicUser(u), students: students.map((s) => studentCard(s, u)) });
+  res.json({ user: auth.publicUser(u), students: students.map((s) => studentCard(s, u, req)) });
 });
 
 // ---------- family linking ----------
 app.post('/api/family/link', auth.requireUser, auth.requireRole('parent'), (req, res) => {
-  const code = str(req.body.code, 20).toUpperCase().replace(/[^A-Z0-9]/g, '');
-  const student = db.users().find((u) => u.role === 'student' && u.familyCode?.replace('-', '') === code);
-  if (!student) return bad(res, 'No student has that family code. Check it on their Settings page.', 404);
+  if (tooManyLookups(req)) return bad(res, 'Too many tries. Wait a few minutes.', 429);
+  const student = studentByCode(req.body.code);
+  if (!student) return bad(res, 'No student has that family code. Check it on their Family page.', 404);
   req.user.studentIds = [...new Set([...(req.user.studentIds || []), student.id])];
   db.save();
-  res.json({ student: studentCard(student, req.user) });
+  res.json({ student: studentCard(student, req.user, req) });
 });
 
 app.post('/api/family/unlink', auth.requireUser, (req, res) => {
@@ -298,23 +360,33 @@ app.post('/api/students/:studentId/sync', auth.requireUser, wrap(async (req, res
   if (!s) return;
   if (!syncing.has(s.id)) syncing.set(s.id, syncStudent(s).finally(() => syncing.delete(s.id)));
   const summary = await syncing.get(s.id);
-  res.json({ summary, student: studentCard(s, req.user) });
+  res.json({ summary, student: studentCard(s, req.user, req) });
 }));
 
 // ---------- connections ----------
 const oauthStates = new Map(); // state -> { userId, studentId, provider, exp }
-function newState(user, studentId, provider) {
+function newState(user, studentId, provider, extra = {}) {
   const state = crypto.randomBytes(24).toString('hex');
-  oauthStates.set(state, { userId: user.id, studentId, provider, exp: Date.now() + 10 * 60_000 });
+  for (const [k, v] of oauthStates) if (v.exp < Date.now()) oauthStates.delete(k);
+  oauthStates.set(state, { userId: user?.id || null, studentId, provider, exp: Date.now() + 10 * 60_000, ...extra });
   return state;
 }
 function takeState(req, provider) {
   const st = oauthStates.get(String(req.query.state || ''));
   oauthStates.delete(String(req.query.state || ''));
+  if (!st || st.provider !== provider || st.exp < Date.now()) return null;
+  if (st.login) return st; // "Continue with Google": nobody is signed in yet
   const user = auth.currentUser(req);
-  if (!st || st.provider !== provider || st.exp < Date.now() || !user || user.id !== st.userId) return null;
+  if (!user || user.id !== st.userId) return null;
   return st;
 }
+const loginBack = (res, msg, mode = 'signin') => res.redirect(`/login?mode=${mode}&error=${encodeURIComponent(msg)}`);
+const googleTokens = (t, prev = {}) => ({
+  accessToken: t.accessToken,
+  refreshToken: t.refreshToken || prev.refreshToken,
+  expiresAt: t.expiresAt,
+  connectedAt: new Date().toISOString(),
+});
 const back = (res, role, msg, ok = true) => res.redirect(`/${role}?${ok ? 'connected' : 'connectError'}=${encodeURIComponent(msg)}#connections`);
 
 // Google Classroom: always the student's own Google account.
@@ -323,15 +395,63 @@ app.get('/auth/google/start', auth.requireUser, auth.requireRole('student'), (re
   res.redirect(google.authUrl(newState(req.user, req.user.id, 'google')));
 });
 
+// "Continue with Google": signs in or creates the account. For students the
+// same consent screen also grants read-only Classroom access, so there is no
+// separate connect step.
+app.get('/auth/google/login', (req, res) => {
+  const role = ['student', 'parent'].includes(req.query.role) ? req.query.role : null;
+  const invite = normCode(req.query.invite);
+  if (!google.isConfigured()) return loginBack(res, 'Google sign-in isn’t available yet. Use email instead.');
+  const scopes = role === 'parent' ? google.LOGIN_SCOPES : [...google.LOGIN_SCOPES, ...googleScopes()];
+  const state = newState(null, null, 'google', { login: true, role, invite });
+  res.redirect(google.authUrl(state, { scopes, prompt: role === 'parent' ? 'select_account' : 'consent' }));
+});
+const googleScopes = () => google.CLASSROOM_SCOPES;
+
+async function finishGoogleLogin(req, res, st) {
+  if (req.query.error || !req.query.code) return loginBack(res, 'Google sign-in was cancelled.', st.role ? 'signup' : 'signin');
+  let t;
+  try { t = await google.exchangeCode(String(req.query.code)); } catch (err) { return loginBack(res, err.message); }
+  const c = t.claims;
+  if (!c || !c.email || !c.emailVerified) return loginBack(res, 'Google didn’t share a verified email address.');
+
+  let user = db.users().find((u) => u.googleSub === c.sub) || db.userByEmail(c.email);
+  let created = false;
+  if (!user) {
+    if (!st.role) return loginBack(res, 'No Corlia account uses that Google address yet. Pick Student or Parent to make one.', 'signup');
+    user = { id: db.id(st.role === 'student' ? 'stu' : 'par'), role: st.role, name: c.name || c.email.split('@')[0], email: c.email, passHash: null, createdAt: new Date().toISOString() };
+    if (st.role === 'student') Object.assign(user, { grade: '', school: '', familyCode: auth.newFamilyCode(), connections: {} });
+    else user.studentIds = [];
+    db.users().push(user);
+    created = true;
+  }
+  user.googleSub ||= c.sub;
+  let classroom = false;
+  if (user.role === 'student' && google.hasClassroomScopes(t.scope)) {
+    user.connections ||= {};
+    user.connections.google = googleTokens(t, user.connections.google);
+    classroom = true;
+  }
+  const linked = acceptInvite(user, st.invite);
+  db.save();
+  auth.createSession(res, user.id);
+  if (classroom) syncStudent(user).catch(() => {});
+  if (linked) return res.redirect(afterLogin(user, linked));
+  if (user.role === 'student' && classroom) return res.redirect(`/student?connected=${encodeURIComponent('Google Classroom')}${created ? '&welcome=1' : ''}`);
+  if (user.role === 'student' && !user.connections?.google) return res.redirect('/student?connectError=' + encodeURIComponent('Signed in. Classroom access wasn’t granted. Tick the Classroom boxes to bring in assignments.') + '#connections');
+  res.redirect(`/${user.role}${created ? '?welcome=1' : ''}`);
+}
+
 app.get('/auth/google/callback', wrap(async (req, res) => {
   const st = takeState(req, 'google');
   if (!st) return res.redirect('/login');
+  if (st.login) return finishGoogleLogin(req, res, st);
   if (req.query.error || !req.query.code) return back(res, 'student', 'Google sign-in was cancelled', false);
   try {
     const tokens = await google.exchangeCode(String(req.query.code));
+    if (!google.hasClassroomScopes(tokens.scope)) return back(res, 'student', 'Classroom access wasn’t granted. Tick the Classroom boxes on Google’s screen.', false);
     const s = db.userById(st.studentId);
-    const prev = s.connections.google || {};
-    s.connections.google = { ...tokens, refreshToken: tokens.refreshToken || prev.refreshToken, connectedAt: new Date().toISOString() };
+    s.connections.google = googleTokens(tokens, s.connections.google);
     db.save();
     syncStudent(s).catch(() => {});
     back(res, 'student', 'Google Classroom');
@@ -371,7 +491,7 @@ app.post('/api/students/:studentId/connections/blackbaud-sky-user', auth.require
   if (!/^\d+$/.test(userId)) return bad(res, 'The Blackbaud user ID is a number (you can find it in your profile link)');
   s.connections.blackbaud = { ...(s.connections.blackbaud || {}), skyUserId: userId };
   db.save();
-  res.json({ student: studentCard(s, req.user) });
+  res.json({ student: studentCard(s, req.user, req) });
 });
 
 // Blackbaud Assignment Center calendar feed. We fetch it once to make sure it works before saving.
@@ -385,7 +505,7 @@ app.post('/api/students/:studentId/connections/blackbaud-ical', auth.requireUser
     s.connections.blackbaud = { ...(s.connections.blackbaud || {}), icalUrl: url };
     db.save();
     const summary = await syncStudent(s);
-    res.json({ found: items.length, summary, student: studentCard(s, req.user) });
+    res.json({ found: items.length, summary, student: studentCard(s, req.user, req) });
   } catch (err) {
     bad(res, err.message.startsWith('Blackbaud') || err.message.startsWith('Feed') || err.message.startsWith('That') ? err.message : `Couldn’t read that feed: ${err.message}`);
   }
@@ -403,7 +523,7 @@ app.delete('/api/students/:studentId/connections/:kind', auth.requireUser, (req,
   else if (kind === 'blackbaud-sky') { if (c.blackbaud) { delete c.blackbaud.sky; delete c.blackbaud.skyUserId; } }
   else return bad(res, 'Unknown connection', 404);
   db.save();
-  res.json({ student: studentCard(s, req.user) });
+  res.json({ student: studentCard(s, req.user, req) });
 });
 
 // ---------- errors ----------

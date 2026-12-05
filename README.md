@@ -20,29 +20,32 @@ Open http://localhost:3000 and create a student account. On a second account cho
 
 Tests: `npm test`
 
-## Live link (GitHub Pages)
+## Put it online
 
-**https://lukeb2222.github.io/corlia/**
+Parents signing in from their own phones need the server version, because accounts have to live somewhere both devices can reach.
 
-This is the no-server edition. It runs entirely in the browser:
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/lukeb2222/corlia)
 
-- Everything (assignments, connections, settings) is saved in that browser on that device. Use **Family → Save a backup** to move it to another device.
-- Student and parent views live on the same device. Switch between them from the **Family** page.
-- **Google Classroom:** create an OAuth client ID (type "Web application") in Google Cloud with `https://lukeb2222.github.io` as an authorized JavaScript origin, enable the Classroom API, and paste the client ID on the Connections page.
-- **Blackbaud:** paste the Assignment Center calendar link. If the school blocks the browser from reading it, download the `.ics` file and upload it instead.
-- **Duplicate checks with Claude (optional):** paste an Anthropic API key on the Connections page. It is stored only in that browser. Without it, rule-based matching still merges clear duplicates.
+1. Click the button, sign in to Render with GitHub, and press **Apply**. The Starter plan (about $7/month) is needed so accounts survive restarts.
+2. Your link is `https://corlia-XXXX.onrender.com`. Share it.
 
-Rebuild and publish: `npm run build:pages`, then push the `pages-dist/` folder to the `gh-pages` branch.
+**Turn on "Continue with Google"**, which signs students in and connects Classroom in one click. This is done once, by whoever runs Corlia:
 
-## Deploy (Render)
+1. In [Google Cloud Console](https://console.cloud.google.com/), create a project, then enable the **Google Classroom API**.
+2. Under **Google Auth Platform → Branding**, fill in the app name and your email. Under **Audience**, choose **External** and press **Publish app**.
+3. Under **Clients → Create client**, choose **Web application** and add the redirect URI `https://YOUR-URL/auth/google/callback`.
+4. In Render, open the service's **Environment** tab, paste the client ID and secret into `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, and save.
 
-1. On https://render.com, sign in with GitHub and give Render access to this repository.
-2. Click **New → Blueprint** and pick this repository. Render reads `render.yaml`.
-3. Leave the Google and Anthropic keys blank for now if you don't have them yet, then click **Apply**.
-4. After a few minutes the app is live at `https://corlia-XXXX.onrender.com`.
+Until Google verifies the app, people see an "unverified app" screen and press **Advanced → Continue**, and the limit is 100 users. Some school Google accounts only allow apps their IT admin has approved. If a student is blocked, the school admin can allow Corlia in the Google Admin console. Blackbaud and typed-in assignments work either way.
 
-The Starter plan (about $7/month) is needed because Corlia stores accounts and assignments on a persistent disk. Free instances lose their data on every restart.
-When you add Google sign-in, set the OAuth redirect URI to `https://YOUR-URL/auth/google/callback`.
+**How families use it**
+
+- **Students:** "Continue with school Google" makes the account and brings in Classroom. For Blackbaud, paste the Assignment Center calendar link on the Connections page.
+- **Parents:** the student opens **Family** and sends the invite link, or shows the QR code. The parent opens it on their phone, signs up, and is linked straight away.
+
+## Single-device edition (GitHub Pages)
+
+**https://lukeb2222.github.io/corlia/** runs entirely in one browser with no server. Its data stays on that device, so parents can't sign in from their own phones there. Google needs your own client ID with the origin `https://lukeb2222.github.io`. Blackbaud links the browser can't read can be uploaded as an `.ics` file. Rebuild with `npm run build:pages` and push `pages-dist/` to the `gh-pages` branch.
 
 ## How it works
 

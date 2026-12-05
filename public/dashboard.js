@@ -72,7 +72,10 @@ async function boot() {
   const p = new URLSearchParams(location.search);
   if (p.get('connected')) toast(`${p.get('connected')} connected. Pulling in assignments…`);
   if (p.get('connectError')) toast(p.get('connectError'), { error: true, ms: 6000 });
-  if (p.has('connected') || p.has('connectError')) history.replaceState(null, '', location.pathname + location.hash);
+  if (p.get('linked')) toast(`You’re linked to ${p.get('linked')}. Here’s their homework.`);
+  if (p.has('linkError')) toast('That invite link has expired. Ask for a new one, or type their family code below.', { error: true, ms: 7000 });
+  if (p.has('welcome') && !p.has('connected') && !isParent()) toast('Welcome to Corlia.');
+  if (['connected', 'connectError', 'linked', 'linkError', 'welcome'].some((k) => p.has(k))) history.replaceState(null, '', location.pathname + location.hash);
 
   renderChildren();
   route();
@@ -584,20 +587,20 @@ function renderConnections() {
   const gSide = h('div', { class: 'conn-side' }, status(c.google.connected, c.google.connected ? 'Connected' : 'Not connected'));
   if (mine) {
     if (c.google.connected) gSide.append(disconnectBtn(s, 'google', 'Google Classroom'));
-    else if (state.config.google) gSide.append(h('a', { class: 'btn btn-ink', href: '/auth/google/start' }, 'Connect Google'));
+    else if (state.config.google) gSide.append(h('a', { class: 'btn btn-ink', href: '/auth/google/start' }, 'Connect Google Classroom'));
   }
   host.append(h('div', { class: 'conn' },
     h('div', { class: 'conn-logo', style: { color: '#3F7D58' } }, 'G'),
     h('div', {},
       h('h3', {}, 'Google Classroom'),
-      h('p', {}, 'Reads classes, assignments and whether each one has been turned in, using read-only access.'),
+      h('p', {}, c.google.connected ? 'Classes, assignments and what’s been turned in come in automatically.' : 'One click: sign in with your school Google account and tick the boxes. Corlia can only read, never change anything.'),
       !mine && !c.google.connected ? h('p', { class: 'how' }, `${firstName(s.name)} connects this from their own Corlia account, since it uses their school Google login.`) : null,
-      mine && !state.config.google ? h('div', { class: 'note' }, 'Google sign-in isn’t switched on for this Corlia server yet. Whoever runs Corlia adds GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET (see the README).') : null),
+      mine && !state.config.google && !c.google.connected ? h('div', { class: 'note' }, 'Google Classroom isn’t switched on for this Corlia yet. Blackbaud and typed-in assignments work in the meantime.') : null),
     gSide));
 
   // Blackbaud calendar feed
-  const feedInput = h('input', { class: 'input', type: 'url', placeholder: 'webcal:// or https:// link from Assignment Center', 'aria-label': 'Blackbaud feed link' });
-  const feedBtn = h('button', { class: 'btn btn-ink', type: 'submit' }, 'Connect feed');
+  const feedInput = h('input', { class: 'input', type: 'text', inputmode: 'url', autocomplete: 'off', placeholder: 'Paste the link here', 'aria-label': 'Blackbaud calendar link' });
+  const feedBtn = h('button', { class: 'btn btn-ink', type: 'submit' }, 'Connect');
   const feedForm = h('form', { class: 'conn-form' }, feedInput, feedBtn);
   feedForm.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -613,21 +616,21 @@ function renderConnections() {
     } catch (err) {
       toast(err.message, { error: true, ms: 6000 });
       feedBtn.disabled = false;
-      feedBtn.textContent = 'Connect feed';
+      feedBtn.textContent = 'Connect';
     }
   });
   host.append(h('div', { class: 'conn' },
     h('div', { class: 'conn-logo', style: { color: '#2D5C8C' } }, 'B'),
     h('div', {},
-      h('h3', {}, 'Blackbaud: Assignment Center feed'),
-      h('p', {}, 'The simplest way to bring in Blackbaud homework. Works for students and parents.'),
+      h('h3', {}, 'Blackbaud'),
       c.blackbaudIcal.connected
-        ? h('p', { class: 'how' }, `Reading from ${c.blackbaudIcal.host}.`)
-        : h('div', { class: 'how' }, 'How to find the link:',
-          h('ol', {},
-            h('li', {}, 'Sign in to your school’s Blackbaud site and open Assignment Center.'),
-            h('li', {}, 'Choose the calendar feed or Subscribe option and copy the link.'),
-            h('li', {}, 'Paste it below.'))),
+        ? h('p', { class: 'how' }, `Reading Assignment Center from ${c.blackbaudIcal.host}.`)
+        : h('div', {},
+          h('p', {}, 'Takes about a minute, once. A parent can do it too.'),
+          h('ol', { class: 'steps' },
+            h('li', {}, 'Open your school’s Blackbaud site and go to Assignment Center.'),
+            h('li', {}, 'Click the calendar or “Subscribe” icon and copy the link it shows.'),
+            h('li', {}, 'Paste it here and press Connect.'))),
       c.blackbaudIcal.connected ? null : feedForm),
     h('div', { class: 'conn-side' },
       status(c.blackbaudIcal.connected, c.blackbaudIcal.connected ? 'Connected' : 'Not connected'),
@@ -696,29 +699,40 @@ function renderFamily() {
 
   if (!isParent()) {
     const me = state.students[0];
-    const codeEl = h('span', { class: 'code' }, me.familyCode);
+    const link = me.inviteUrl;
+    const copyLink = async () => {
+      try { await navigator.clipboard.writeText(link); toast('Invite link copied. Send it to your parent.'); }
+      catch { toast('Couldn’t copy. Select the link and copy it by hand.', { error: true }); }
+    };
+    const shareBtn = navigator.share
+      ? h('button', { class: 'btn btn-ink', type: 'button', onclick: () => navigator.share({ title: 'Corlia', text: `See my homework checklist on Corlia:`, url: link }).catch(() => {}) }, 'Share invite')
+      : null;
+    const smsBody = encodeURIComponent(`See my homework on Corlia: ${link}`);
     host.append(
-      sectionHead('Family', 'Share this code with a parent or guardian. Once they enter it, they’ll see your checklist and can add assignments, tick things off, and print it.'),
-      h('div', { class: 'code-card' },
-        h('div', {}, h('div', { class: 'eyebrow' }, 'Your family code'), codeEl),
-        h('span', { class: 'spacer', style: { flex: 1 } }),
-        h('button', {
-          class: 'btn', type: 'button',
-          onclick: async () => {
-            try { await navigator.clipboard.writeText(me.familyCode); toast('Code copied.'); }
-            catch { toast('Couldn’t copy. Select the code and copy it by hand.', { error: true }); }
-          },
-        }, icons.copy(), 'Copy'),
-        h('button', {
-          class: 'btn btn-quiet', type: 'button',
-          onclick: async () => {
-            if (!confirm('Make a new code? The old one stops working. Parents already linked stay linked.')) return;
-            const out = await api('/api/family/code', { method: 'POST' });
-            me.familyCode = out.familyCode;
-            renderFamily();
-            toast('New code ready.');
-          },
-        }, 'New code')),
+      sectionHead('Family', 'Invite a parent or guardian. They open the link on their own phone, make an account, and they’re linked to you. They can see your checklist, add assignments and print it.'),
+      h('div', { class: 'invite-card' },
+        h('div', { class: 'invite-qr' }, h('img', { src: `/api/family/qr.svg?v=${encodeURIComponent(me.familyCode)}`, alt: 'QR code for your invite link', width: 132, height: 132 })),
+        h('div', {},
+          h('div', { class: 'eyebrow' }, 'Invite a parent'),
+          h('h3', {}, 'Scan with their phone camera'),
+          h('p', {}, 'Or send them the link. It works for as many parents as you like.'),
+          h('div', { class: 'invite-link' }, link),
+          h('div', { class: 'invite-actions' },
+            shareBtn,
+            h('button', { class: shareBtn ? 'btn' : 'btn btn-ink', type: 'button', onclick: copyLink }, icons.copy(), 'Copy link'),
+            h('a', { class: 'btn', href: `sms:?&body=${smsBody}` }, 'Text it'),
+            h('a', { class: 'btn btn-quiet', href: `mailto:?subject=${encodeURIComponent('My homework on Corlia')}&body=${smsBody}` }, 'Email it')),
+          h('div', { class: 'code-line' }, 'Family code: ', h('span', { class: 'mono' }, me.familyCode), ' · ',
+            h('button', {
+              class: 'linkish', type: 'button',
+              onclick: async () => {
+                if (!confirm('Make a new invite? The old link and code stop working. Parents already linked stay linked.')) return;
+                const out = await api('/api/family/code', { method: 'POST' });
+                Object.assign(me, (await api('/api/me')).students[0] || {}, { familyCode: out.familyCode });
+                renderFamily();
+                toast('New invite ready.');
+              },
+            }, 'Make a new one')))),
       h('div', { class: 'eyebrow', style: { marginTop: '34px' } }, 'Linked parents'),
       me.parents?.length
         ? h('ul', { class: 'people' }, me.parents.map((p) => h('li', {},
@@ -762,7 +776,7 @@ function renderFamily() {
   });
 
   host.append(
-    sectionHead('Family', 'Enter the family code from your child’s Corlia account (they’ll find it under Family). Add one for each child.'),
+    sectionHead('Family', 'Open the invite link your child sent you, or type the family code from their Family page. Add one for each child.'),
     h('div', { class: 'code-card' }, h('div', { style: { flex: 1, minWidth: '260px' } }, h('div', { class: 'eyebrow' }, 'Add a child'), form)),
     h('div', { class: 'eyebrow', style: { marginTop: '34px' } }, 'Your children'),
     state.students.length
