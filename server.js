@@ -83,6 +83,7 @@ function studentCard(s, viewer, req) {
     ...auth.publicUser(s),
     lastSyncAt: s.lastSyncAt || null,
     lastSyncErrors: s.lastSyncErrors || [],
+    lastSyncInfo: s.lastSyncInfo || [],
     connections: connectionSummary(s),
     familyCode: viewer.role === 'student' ? s.familyCode : undefined,
     inviteUrl: viewer.role === 'student' && req ? inviteUrl(req, s) : undefined,
@@ -518,7 +519,7 @@ app.post('/api/students/:studentId/connections/blackbaud-login', auth.requireUse
     db.save();
     bbLoginTries.delete(s.id);
     const summary = await syncStudent(s);
-    res.json({ found: items.length, summary, student: studentCard(s, req.user, req) });
+    res.json({ found: items.length, note: items.diagnostic || null, summary, student: studentCard(s, req.user, req) });
   } catch (err) {
     bad(res, err.message);
   }
@@ -536,7 +537,7 @@ app.post('/api/students/:studentId/connections/blackbaud-ical', auth.requireUser
     delete s.connections.blackbaud.login;
     db.save();
     const summary = await syncStudent(s);
-    res.json({ found: items.length, summary, student: studentCard(s, req.user, req) });
+    res.json({ found: items.length, note: items.diagnostic || null, summary, student: studentCard(s, req.user, req) });
   } catch (err) {
     bad(res, err.message.startsWith('Blackbaud') || err.message.startsWith('Feed') || err.message.startsWith('That') ? err.message : `Couldn’t read that feed: ${err.message}`);
   }

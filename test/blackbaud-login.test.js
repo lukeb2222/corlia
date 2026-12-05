@@ -129,3 +129,48 @@ test('other people cannot connect or see the login', async () => {
   await x('/api/signup', { method: 'POST', body: { role: 'parent', name: 'X', email: 'x@x.org', password: 'longenough' } });
   assert.equal((await x(`/api/students/${id}/connections/blackbaud-login`, { method: 'POST', body: { school: 'lakeside', username: 'a', password: 'b' } })).status, 404);
 });
+
+test('Blackbaud’s newer Assignment Center format is read too', async () => {
+  const c = client();
+  const r = await c('/api/signup', { method: 'POST', body: { role: 'student', name: 'Ava', email: 'ava@x.org', password: 'longenough' } });
+  blackbaudSite.mode = 'assignment2';
+  try {
+    const ok = await c(`/api/students/${r.data.user.id}/connections/blackbaud-login`, { method: 'POST', body: { school: 'lakeside', username: 'maya.chen', password: blackbaudSite.password } });
+    assert.equal(ok.data.found, 4, JSON.stringify(ok.data));
+    const items = (await c(`/api/students/${r.data.user.id}/checklist?range=all`)).data.groups.flatMap((g) => g.items);
+    const lab = items.find((i) => i.title === 'Enzyme Lab Write-Up');
+    assert.equal(lab.course, 'AP Bio (2)');
+    assert.equal(new Date(lab.dueAt).getHours(), 8);
+    assert.equal(items.find((i) => i.title === 'Bring signed permission slip').done, true);
+    assert.equal(ok.data.student.lastSyncInfo.find((x) => x.feed === 'blackbaud-login').found, 4);
+  } finally { blackbaudSite.mode = 'datadirect'; }
+});
+
+test('an empty Blackbaud reply is reported, not silently shown as “all clear”', async () => {
+  const c = client();
+  const r = await c('/api/signup', { method: 'POST', body: { role: 'student', name: 'Ben', email: 'ben@x.org', password: 'longenough' } });
+  blackbaudSite.mode = 'empty';
+  try {
+    const ok = await c(`/api/students/${r.data.user.id}/connections/blackbaud-login`, { method: 'POST', body: { school: 'lakeside', username: 'maya.chen', password: blackbaudSite.password } });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.data.found, 0);
+    assert.match(ok.data.note, /no assignments/);
+    assert.match(ok.data.note, /StudentAssignmentCenterGet → 200, \{DueToday: empty list/);
+    const info = ok.data.student.lastSyncInfo.find((x) => x.feed === 'blackbaud-login');
+    assert.equal(info.found, 0);
+    assert.ok(!info.note.includes('maya'));
+  } finally { blackbaudSite.mode = 'datadirect'; }
+});
+
+test('pasting the Assignment Center page instead of the feed gives a clear fix', async () => {
+  const c = client();
+  const r = await c('/api/signup', { method: 'POST', body: { role: 'student', name: 'Cy', email: 'cy@x.org', password: 'longenough' } });
+  const url = `/api/students/${r.data.user.id}/connections/blackbaud-ical`;
+  let e = await c(url, { method: 'POST', body: { url: 'https://page.myschoolapp.example.com/app/student#studentmyday/assignment-center' } });
+  assert.equal(e.status, 400);
+  assert.match(e.data.error, /web page, not the calendar feed/);
+  e = await c(url, { method: 'POST', body: { url: 'https://redir.myschoolapp.example.com/podium/feed/iCal.aspx?z=1' } });
+  assert.equal(e.status, 400);
+  assert.match(e.data.error, /web page|sign-in/);
+  assert.equal((await c('/api/me')).data.students[0].connections.blackbaudIcal.connected, false);
+});

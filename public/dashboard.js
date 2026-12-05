@@ -654,13 +654,25 @@ function blackbaudCard(s, c) {
   const body = h('div', {}, h('h3', {}, 'Blackbaud'));
   const card = h('div', { class: 'conn' }, h('div', { class: 'conn-logo', style: { color: '#2D5C8C' } }, 'B'), body, side);
 
+  const last = (s.lastSyncInfo || []).find((x) => x.feed === (c.blackbaudLogin.connected ? 'blackbaud-login' : 'blackbaud-ical'));
+  const lastLine = () => {
+    if (!last) return null;
+    if (last.found) return h('p', { class: 'how' }, `Last check found ${plural(last.found, 'assignment')}.`);
+    return h('div', { class: 'note err' },
+      h('b', {}, 'Blackbaud answered, but no assignments came back. '),
+      c.blackbaudLogin.connected
+        ? 'Try the Calendar link option instead: disconnect, then use the Calendar link tab. If you message support, include this: '
+        : 'Check that the link came from the calendar or “Subscribe” icon in Assignment Center. ',
+      last.note ? h('code', { class: 'diag' }, last.note) : null);
+  };
+
   if (c.blackbaudLogin.connected) {
-    body.append(h('p', { class: 'how' }, `Signed in as ${c.blackbaudLogin.username} at ${c.blackbaudLogin.host}. Corlia’s agent signs in by itself to check for new work.`));
+    body.append(h('p', { class: 'how' }, `Signed in as ${c.blackbaudLogin.username} at ${c.blackbaudLogin.host}. Corlia’s agent signs in by itself to check for new work.`), lastLine());
     side.append(disconnectBtn(s, 'blackbaud-login', 'Blackbaud'));
     return card;
   }
   if (c.blackbaudIcal.connected) {
-    body.append(h('p', { class: 'how' }, `Reading Assignment Center from ${c.blackbaudIcal.host}.`));
+    body.append(h('p', { class: 'how' }, `Reading Assignment Center from ${c.blackbaudIcal.host}.`), lastLine());
     side.append(disconnectBtn(s, 'blackbaud-ical', 'the Blackbaud feed'));
     return card;
   }
@@ -668,7 +680,8 @@ function blackbaudCard(s, c) {
   const busy = (btn, on, label) => { btn.disabled = on; btn.textContent = on ? 'Checking…' : label; };
   const done = (out) => {
     Object.assign(s, out.student);
-    toast(`Blackbaud connected: found ${plural(out.found, 'assignment')}.`);
+    if (out.found) toast(`Blackbaud connected: found ${plural(out.found, 'assignment')}.`);
+    else toast('Connected, but Blackbaud sent no assignments. Details are on this page.', { error: true, ms: 8000 });
     renderConnections();
     loadChecklist(true);
   };

@@ -63,47 +63,94 @@ export async function signIn(host, username, password) {
 }
 
 const mdy = (d) => `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()}`;
-const pick = (o, ...keys) => keys.map((k) => o?.[k]).find((v) => v !== undefined && v !== null && v !== '');
-const stripHtml = (s) => String(s || '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&#39;|&rsquo;/g, '’').replace(/&quot;/g, '"').replace(/\s+/g, ' ').trim();
-const DONE = new Set(['1', '2', 'completed', 'graded', 'turned in', 'submitted']);
+const norm = (k) => String(k).toLowerCase().replace(/[^a-z0-9]/g, '');
+const stripHtml = (s) => String(s || '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&ndash;/g, '–').replace(/&mdash;/g, '—').replace(/&#39;|&rsquo;/g, '’').replace(/&quot;/g, '"').replace(/\s+/g, ' ').trim();
+
+const KEYS = {
+  id: ['assignmentindexid', 'assignmentid', 'id'],
+  title: ['shortdescription', 'assignmentshortdescription', 'assignmenttitle', 'title', 'assignmentname', 'name'],
+  course: ['groupname', 'sectionname', 'coursename', 'coursetitle', 'classname', 'sectiondescription'],
+  description: ['longdescription', 'assignmentlongdescription', 'description'],
+  due: ['datedue', 'duedate', 'duedatetime', 'assignmentduedate', 'due', 'enddate'],
+  status: ['assignmentstatus', 'assignmentstatustype', 'status', 'submissionstatus'],
+  points: ['maxgrade', 'maxpoints', 'points'],
+};
+function pickN(o, field) {
+  const m = new Map(Object.entries(o).map(([k, v]) => [norm(k), v]));
+  for (const k of KEYS[field]) {
+    const v = m.get(k);
+    if (v !== undefined && v !== null && v !== '') return v;
+  }
+  return undefined;
+}
 
 function toIso(v) {
-  if (!v) return null;
-  const d = new Date(v);
+  if (v === undefined || v === null || v === '') return null;
+  const ms = /\/Date\((-?\d+)/.exec(String(v));
+  const d = ms ? new Date(Number(ms[1])) : new Date(v);
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 
-export function mapAssignments(rows, host) {
-  return rows.map((r) => {
-    const id = pick(r, 'assignment_index_id', 'AssignmentIndexId', 'assignment_id', 'AssignmentId', 'id');
-    const status = String(pick(r, 'assignment_status', 'AssignmentStatus', 'status') ?? '').toLowerCase();
-    return {
-      source: 'blackbaud',
-      externalId: `bbl:${id}`,
-      title: stripHtml(pick(r, 'short_description', 'ShortDescription', 'title', 'name')) || 'Untitled assignment',
-      course: stripHtml(pick(r, 'groupname', 'GroupName', 'section_name', 'SectionName', 'course_title')) || 'Blackbaud',
-      description: stripHtml(pick(r, 'long_description', 'LongDescription', 'description')).slice(0, 4000),
-      dueAt: toIso(pick(r, 'date_due', 'DateDue', 'due_date')),
-      url: id ? `https://${host}/app/student#assignmentdetail/${encodeURIComponent(id)}` : null,
-      doneAtSource: DONE.has(status),
-      late: false,
-      points: pick(r, 'max_grade', 'MaxGrade', 'max_points') ?? null,
-    };
-  }).filter((it) => it.externalId !== 'bbl:undefined');
+const DONE_WORDS = /^(completed?|graded|turned ?in|submitted|done)$/i;
+function isDoneStatus(v) {
+  if (v === undefined || v === null) return false;
+  if (typeof v === 'number' || /^-?\d+$/.test(String(v))) return [1, 2].includes(Number(v));
+  return DONE_WORDS.test(String(v).trim());
 }
 
-/** Reads Assignment Center for the signed-in student. */
-export async function fetchAssignments(host, session, { sinceDays = 21, aheadDays = 60 } = {}) {
-  const q = new URLSearchParams({
-    format: 'json',
-    filter: '2',
-    dateStart: mdy(new Date(Date.now() - sinceDays * 864e5)),
-    dateEnd: mdy(new Date(Date.now() + aheadDays * 864e5)),
-    persona: '2',
-    statusList: '',
-    sectionList: '',
-  });
-  const res = await fetch(`https://${host}${ASSIGNMENTS}?${q}`, {
+const looksLikeAssignment = (o) => {
+  const t = pickN(o, 'title');
+  return typeof t === 'string' && (pickN(o, 'due') !== undefined || pickN(o, 'id') !== undefined && Object.keys(o).some((k) => /assign/i.test(k)));
+};
+
+/** Finds assignment-like records anywhere in a Blackbaud reply (it changes shape between versions). */
+export function findAssignmentRows(json, depth = 0, out = []) {
+  if (depth > 6 || json === null || typeof json !== 'object') return out;
+  if (Array.isArray(json)) { for (const v of json) findAssignmentRows(v, depth + 1, out); return out; }
+  if (looksLikeAssignment(json)) { out.push(json); return out; }
+  for (const v of Object.values(json)) if (v && typeof v === 'object') findAssignmentRows(v, depth + 1, out);
+  return out;
+}
+
+export function mapAssignments(rows, host) {
+  const seen = new Set();
+  const items = [];
+  for (const r of rows) {
+    const id = pickN(r, 'id');
+    const title = stripHtml(pickN(r, 'title'));
+    const dueAt = toIso(pickN(r, 'due'));
+    const key = id !== undefined ? String(id) : `${title}|${dueAt}`;
+    if (!title || seen.has(key)) continue;
+    seen.add(key);
+    items.push({
+      source: 'blackbaud',
+      externalId: `bbl:${key}`,
+      title,
+      course: stripHtml(pickN(r, 'course')) || 'Blackbaud',
+      description: stripHtml(pickN(r, 'description')).slice(0, 4000),
+      dueAt,
+      url: id !== undefined ? `https://${host}/app/student#assignmentdetail/${encodeURIComponent(id)}` : null,
+      doneAtSource: isDoneStatus(pickN(r, 'status')),
+      late: false,
+      points: pickN(r, 'points') ?? null,
+    });
+  }
+  return items;
+}
+
+/** A content-free description of a reply's structure, for the "what Blackbaud sent" note. */
+export function describeShape(v, depth = 0) {
+  if (Array.isArray(v)) return v.length ? `list of ${v.length} × ${depth < 3 ? describeShape(v[0], depth + 1) : '…'}` : 'empty list';
+  if (v && typeof v === 'object') {
+    const keys = Object.keys(v);
+    if (depth >= 3) return `{${keys.length} fields}`;
+    return `{${keys.slice(0, 14).map((k) => (Array.isArray(v[k]) || (v[k] && typeof v[k] === 'object') ? `${k}: ${describeShape(v[k], depth + 1)}` : k)).join(', ')}${keys.length > 14 ? ', …' : ''}}`;
+  }
+  return typeof v;
+}
+
+async function getJson(host, path, session) {
+  const res = await fetch(`https://${host}${path}`, {
     redirect: 'manual',
     headers: { Accept: 'application/json', cookie: session.cookie },
     signal: AbortSignal.timeout(20_000),
@@ -113,13 +160,41 @@ export async function fetchAssignments(host, session, { sinceDays = 21, aheadDay
     e.expired = true;
     throw e;
   }
-  if (!res.ok) throw new Error(`Blackbaud Assignment Center returned ${res.status}`);
-  const text = await res.text();
+  const text = res.ok ? await res.text() : '';
   if (text.length > 5_000_000) throw new Error('Blackbaud sent an unexpectedly large reply');
-  let json;
-  try { json = JSON.parse(text); } catch { throw new Error('Blackbaud Assignment Center sent something Corlia couldn’t read'); }
-  const rows = Array.isArray(json) ? json : json.value || json.Assignments || json.assignments || [];
-  return mapAssignments(rows, host);
+  let json = null;
+  try { json = text ? JSON.parse(text) : null; } catch { /* not JSON */ }
+  return { status: res.status, json, isHtml: /^\s*</.test(text) };
+}
+
+/**
+ * Reads Assignment Center for the signed-in student. Blackbaud has served this
+ * from different addresses over the years, so each is tried until one has work.
+ * The returned list carries a `diagnostic` note describing what was received.
+ */
+export async function fetchAssignments(host, session, { sinceDays = 21, aheadDays = 60 } = {}) {
+  const range = { dateStart: mdy(new Date(Date.now() - sinceDays * 864e5)), dateEnd: mdy(new Date(Date.now() + aheadDays * 864e5)) };
+  const endpoints = [
+    `/api/DataDirect/AssignmentCenterAssignments/?${new URLSearchParams({ format: 'json', filter: '2', ...range, persona: '2', statusList: '', sectionList: '' })}`,
+    '/api/assignment2/StudentAssignmentCenterGet?displayByDueDate=true',
+    `/api/DataDirect/AssignmentCenterAssignments/?${new URLSearchParams({ format: 'json', filter: '1', ...range, persona: '2', statusList: '', sectionList: '' })}`,
+  ];
+  const notes = [];
+  for (const ep of endpoints) {
+    const r = await getJson(host, ep, session);
+    const name = ep.split('?')[0];
+    if (!r.json) { notes.push(`${name} → ${r.status}${r.isHtml ? ' (web page)' : ''}`); continue; }
+    const items = mapAssignments(findAssignmentRows(r.json), host);
+    if (items.length) {
+      items.diagnostic = `${name} → ${items.length} assignments`;
+      return items;
+    }
+    notes.push(`${name} → ${r.status}, ${describeShape(r.json)}`);
+  }
+  const empty = [];
+  empty.diagnostic = `Signed in, but Blackbaud sent no assignments. ${notes.join(' | ')}`;
+  console.warn(`[corlia-blackbaud] ${host}: ${empty.diagnostic}`);
+  return empty;
 }
 
 // Sessions are reused for a while so the agent doesn't sign in on every sync.

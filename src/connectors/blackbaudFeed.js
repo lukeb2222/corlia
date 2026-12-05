@@ -33,6 +33,16 @@ function splitCourse(summary, ev) {
   return { course: ev.LOCATION || 'Blackbaud', title: summary };
 }
 
+/** Throws a clear message when a "feed" link actually returned a web page or something else. */
+export function checkIcalText(text, contentType = '') {
+  const head = String(text).slice(0, 2000).trimStart();
+  if (/^BEGIN:VCALENDAR/i.test(head) || /\nBEGIN:VCALENDAR/i.test(head)) return;
+  if (/^</.test(head) || /html/i.test(contentType)) {
+    throw new Error('That link opens a Blackbaud web page, not the calendar feed. In Assignment Center, click the calendar or “Subscribe” icon and copy the link it gives you (it usually starts with webcal:// and contains “iCal”). Or use the Sign in tab instead.');
+  }
+  throw new Error('That link didn’t return a calendar. Copy the calendar feed link from Assignment Center, or use the Sign in tab instead.');
+}
+
 export function icalToItems(text) {
   return parseIcal(text).map((ev) => {
     const { course, title } = splitCourse(ev.SUMMARY || 'Untitled assignment', ev);

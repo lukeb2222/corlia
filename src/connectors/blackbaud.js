@@ -10,19 +10,31 @@
 //     who signs in here. Field names vary between School API versions, so
 //     mapping below is defensive; the endpoint path is configurable.
 import * as db from '../db.js';
-import { validateFeedUrl, icalToItems } from './blackbaudFeed.js';
+import { validateFeedUrl, icalToItems, checkIcalText } from './blackbaudFeed.js';
 
-export { validateFeedUrl, icalToItems };
+export { validateFeedUrl, icalToItems, checkIcalText };
 
 // ---------------- iCal feed ----------------
 
 export async function fetchIcalItems(feedUrl) {
   const url = validateFeedUrl(feedUrl);
-  const res = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(20_000) });
+  // Follow up to 3 redirects by hand, re-checking each hop so a link can't steer the server inward.
+  let res, at = url;
+  for (let hop = 0; ; hop++) {
+    try { res = await fetch(at, { redirect: 'manual', signal: AbortSignal.timeout(20_000) }); }
+    catch { throw new Error('Couldn’t reach that Blackbaud link. Check it, or use the Sign in tab instead.'); }
+    if (res.status < 300 || res.status >= 400) break;
+    const next = res.headers.get('location');
+    if (!next || hop >= 3) throw new Error('That link asks for a Blackbaud sign-in, so it isn’t the calendar feed. Copy the link from the calendar or “Subscribe” icon in Assignment Center, or use the Sign in tab.');
+    at = validateFeedUrl(new URL(next, at).toString());
+  }
   if (!res.ok) throw new Error(`Blackbaud feed returned ${res.status}`);
   const text = await res.text();
   if (text.length > 5_000_000) throw new Error('Blackbaud feed is unexpectedly large');
-  return icalToItems(text);
+  checkIcalText(text, res.headers.get('content-type') || '');
+  const items = icalToItems(text);
+  if (!items.length) items.diagnostic = 'The calendar feed worked but had no assignments in it right now.';
+  return items;
 }
 
 // ---------------- SKY API ----------------

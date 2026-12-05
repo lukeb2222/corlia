@@ -61,6 +61,7 @@ const mdyt = (d) => `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()} ${((d
 export const blackbaudSite = {
   username: 'maya.chen', password: 'correct-horse-9',
   signIns: 0, sessions: new Set(),
+  mode: 'datadirect', // which Blackbaud reply format this fake school uses: datadirect | assignment2 | empty
   rows: () => [
     { assignment_index_id: 9001, short_description: 'Enzyme Lab Write-Up', long_description: '<p>Lab report on catalase, graph required.</p>', groupname: 'AP Bio (2)', date_due: mdyt(day(1, 8, 0)), assignment_status: -1 },
     { assignment_index_id: 9002, short_description: 'PS 12 &ndash; derivatives', groupname: 'Calculus AB', date_due: mdyt(day(2, 8, 0)), assignment_status: -1 },
@@ -87,7 +88,17 @@ async function fakeBlackbaud(url, init, json) {
     const t = /(?:^|; )t=([^;]+)/.exec(new Headers(init?.headers).get('cookie') || '')?.[1];
     if (!t || !blackbaudSite.sessions.has(t)) return new Response(null, { status: 302, headers: { location: '/app' } });
     if (url.searchParams.get('format') !== 'json' || !url.searchParams.get('dateStart')) return json({ error: 'bad' }, 400);
-    return json(blackbaudSite.rows());
+    return json(blackbaudSite.mode === 'datadirect' ? blackbaudSite.rows() : []);
+  }
+  if (url.pathname === '/api/assignment2/StudentAssignmentCenterGet') {
+    const t = /(?:^|; )t=([^;]+)/.exec(new Headers(init?.headers).get('cookie') || '')?.[1];
+    if (!t || !blackbaudSite.sessions.has(t)) return new Response(null, { status: 302, headers: { location: '/app' } });
+    if (blackbaudSite.mode !== 'assignment2') return json({ DueToday: [], DueTomorrow: [], Sections: [] });
+    const r = blackbaudSite.rows().map((x) => ({
+      AssignmentId: x.assignment_index_id + 100, AssignmentIndexId: x.assignment_index_id, ShortDescription: x.short_description,
+      GroupName: x.groupname, DateDue: `/Date(${new Date(x.date_due).getTime()})/`, AssignmentStatusType: x.assignment_status,
+    }));
+    return json({ DueToday: r.slice(0, 1), DueTomorrow: r.slice(1, 3), DueThisWeek: r.slice(3), Sections: [{ SectionId: 1, GroupName: 'AP Bio (2)' }] });
   }
   return new Response('nf', { status: 404 });
 }
@@ -111,6 +122,8 @@ export function installFakeFetch({ g = googleData(), ics: icsText = blackbaudIcs
       return json({ error: 'nf' }, 404);
     }
     if (url.hostname.endsWith('.myschoolapp.com')) return fakeBlackbaud(url, init, json);
+    if (url.hostname === 'page.myschoolapp.example.com') return new Response('<!DOCTYPE html><html><body>Assignment Center</body></html>', { headers: { 'content-type': 'text/html' } });
+    if (url.hostname === 'redir.myschoolapp.example.com') return new Response(null, { status: 302, headers: { location: 'https://redir.myschoolapp.example.com/app#login' } });
     if (url.hostname === 'school.myschoolapp.example.com') return new Response(icsText, { headers: { 'content-type': 'text/calendar' } });
     if (url.hostname === 'api.anthropic.com' && onAnthropic) return onAnthropic(url, init);
     return real(input, init);

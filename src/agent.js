@@ -21,26 +21,28 @@ async function collect(student) {
   if (c.blackbaud?.sky?.refreshToken) jobs.push(['blackbaud-sky', () => blackbaud.fetchSkyItems(student)]);
 
   const results = await Promise.allSettled(jobs.map(([, fn]) => fn()));
-  const items = [], errors = [], okFeeds = [];
+  const items = [], errors = [], okFeeds = [], info = [];
   results.forEach((r, i) => {
     const feed = jobs[i][0];
     if (r.status === 'fulfilled') {
       okFeeds.push(feed);
       items.push(...r.value.map((it) => ({ ...it, feed })));
+      info.push({ feed, found: r.value.length, note: r.value.diagnostic || null });
     } else errors.push({ feed, error: r.reason?.message || String(r.reason) });
   });
-  return { items, errors, okFeeds };
+  return { items, errors, okFeeds, info };
 }
 
 export async function syncStudent(student) {
   const started = Date.now();
-  const { items, errors, okFeeds } = await collect(student);
+  const { items, errors, okFeeds, info } = await collect(student);
   const result = await mergeItems(db.load().assignments, student.id, items, okFeeds, {
     judge: judgeDuplicates,
     newId: () => db.id('hw'),
   });
   student.lastSyncAt = new Date().toISOString();
   student.lastSyncErrors = errors;
+  student.lastSyncInfo = info;
   db.save();
   const summary = { studentId: student.id, ...result, errors, ms: Date.now() - started };
   db.addSyncLog(summary);
