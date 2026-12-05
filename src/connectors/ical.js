@@ -2,7 +2,7 @@
 // such as Blackbaud's Student Assignment Center "subscribe" link.
 
 function unfold(text) {
-  return String(text).replace(/\r\n/g, '\n').replace(/\n[ \t]/g, '');
+  return String(text).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').replace(/\n[ \t]/g, '');
 }
 
 function unescapeText(v) {

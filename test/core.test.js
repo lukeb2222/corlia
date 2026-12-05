@@ -184,3 +184,13 @@ test('ambiguous pairs go to Claude; low confidence stays separate', async () => 
     assert.equal(db.assignmentsFor('stu_ai').length, 3);
   } finally { restore(); delete process.env.ANTHROPIC_API_KEY; }
 });
+
+test('real-world calendar quirks: byte-order mark, bare CR line ends, all-day dates', async () => {
+  const { checkIcalText, icalToItems } = await import('../src/connectors/blackbaudFeed.js');
+  const text = '﻿BEGIN:VCALENDAR\rVERSION:2.0\rBEGIN:VEVENT\rUID:a1\rDTSTART;VALUE=DATE:20261207\rSUMMARY:Math 6 - A: Worksheet 4.2\rEND:VEVENT\rEND:VCALENDAR\r';
+  assert.doesNotThrow(() => checkIcalText(text, 'text/calendar; charset=utf-8'));
+  const items = icalToItems(text);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].title, 'Math 6 - A: Worksheet 4.2'.split(': ')[1]);
+  assert.throws(() => checkIcalText('<!DOCTYPE html><html></html>', 'text/html'), /web page/);
+});
