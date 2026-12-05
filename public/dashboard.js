@@ -80,8 +80,22 @@ async function boot() {
   renderChildren();
   route();
   await loadChecklist();
+  if (!STATIC) autoSync();
   // Keep the page fresh while it's open.
   setInterval(() => { if (document.visibilityState === 'visible') refreshAll(true); }, 5 * 60_000);
+}
+
+// When the page opens, have the agent check for new work if it hasn't lately
+// (servers on free hosting sleep, so the timed sync may not have run).
+async function autoSync() {
+  const s = active();
+  if (!s || !hasConnection(s)) return;
+  if (s.lastSyncAt && Date.now() - new Date(s.lastSyncAt) < 15 * 60_000) return;
+  try {
+    const out = await api(`/api/students/${s.id}/sync`, { method: 'POST' });
+    Object.assign(s, out.student);
+    if (state.activeId === s.id) await loadChecklist(true);
+  } catch { /* the Sync button still works */ }
 }
 
 async function refreshAll(quiet = false) {
@@ -152,7 +166,7 @@ async function loadChecklist(quiet = false) {
 
 function hasConnection(s) {
   const c = s?.connections || {};
-  return c.google?.connected || c.blackbaudIcal?.connected || c.blackbaudSky?.connected;
+  return c.google?.connected || c.blackbaudIcal?.connected || c.blackbaudLogin?.connected || c.blackbaudSky?.connected;
 }
 
 function summaryLine(stats, who) {

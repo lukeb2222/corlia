@@ -26,8 +26,12 @@ Parents signing in from their own phones need the server version, because accoun
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/lukeb2222/corlia)
 
-1. Click the button, sign in to Render with GitHub, and press **Apply**. The Starter plan (about $7/month) is needed so accounts survive restarts.
-2. Your link is `https://corlia-XXXX.onrender.com`. Share it.
+1. Click the button, sign in to Render with GitHub, and press **Apply**. Render creates the web server and a Postgres database together. Both are on the free plan, so no card is needed.
+2. After about 3 minutes your link is `https://corlia-XXXX.onrender.com`. Share it.
+
+Free servers sleep after 15 quiet minutes, and the first visit after that takes about 50 seconds to wake up. Before a demo, open the link a minute early. Free Postgres lasts 30 days. For real use, switch both to paid plans in Render (about $13/month together); nothing else changes.
+
+Data lives in Postgres when `DATABASE_URL` is set, and in `data/corlia.json` otherwise. `TEST_DATABASE_URL=postgres://… npm test` also runs the Postgres restart test.
 
 **Turn on "Continue with Google"**, which signs students in and connects Classroom in one click. This is done once, by whoever runs Corlia:
 

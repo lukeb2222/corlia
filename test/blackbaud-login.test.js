@@ -78,7 +78,7 @@ test('student connects Blackbaud with username and password', async () => {
 });
 
 test('password is stored encrypted, never in plain text or in API replies', async () => {
-  db.flush();
+  await db.flush();
   const raw = fs.readFileSync(path.join(process.env.CORLIA_DATA_DIR, 'corlia.json'), 'utf8');
   assert.ok(!raw.includes(blackbaudSite.password));
   assert.match(raw, /"password": "v1:/);
@@ -120,7 +120,7 @@ test('switching to the calendar link replaces the sign-in; disconnect works', as
   assert.equal(again.data.student.connections.blackbaudIcal.connected, false);
   const d = await stu(`/api/students/${id}/connections/blackbaud-login`, { method: 'DELETE' });
   assert.equal(d.data.student.connections.blackbaudLogin.connected, false);
-  db.flush();
+  await db.flush();
   assert.ok(!fs.readFileSync(path.join(process.env.CORLIA_DATA_DIR, 'corlia.json'), 'utf8').includes('"login"'));
 });
 

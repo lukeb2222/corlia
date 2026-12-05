@@ -14,7 +14,7 @@ import { buildChecklist, serialize } from './src/checklist.js';
 import { renderChecklistPdf } from './src/pdf.js';
 import { aiEnabled } from './src/ai.js';
 
-db.load();
+await db.init();
 
 const app = express();
 app.disable('x-powered-by');
@@ -574,10 +574,15 @@ const PORT = Number(process.env.PORT || 3000);
 if (process.env.CORLIA_NO_LISTEN !== '1') {
   app.listen(PORT, () => {
     console.log(`Corlia running at ${process.env.BASE_URL || `http://localhost:${PORT}`}`);
+    console.log(`  Storage: ${db.usingPostgres() ? 'Postgres' : 'JSON file'}${!process.env.CORLIA_SECRET && db.usingPostgres() ? ' · WARNING: set CORLIA_SECRET so saved Blackbaud passwords survive restarts' : ''}`);
     console.log(`  Google Classroom: ${google.isConfigured() ? 'ready' : 'not configured'} · Blackbaud SKY: ${blackbaud.skyConfigured() ? 'ready' : 'not configured'} · AI matching: ${aiEnabled() ? 'on' : 'off (rules only)'}`);
     startScheduler();
   });
 }
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { db.flush(); process.exit(0); });
+for (const sig of ['SIGINT', 'SIGTERM']) {
+  process.on(sig, () => {
+    db.close().catch((err) => console.error('[corlia-db]', err.message)).finally(() => process.exit(0));
+  });
+}
 
 export default app;
