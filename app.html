@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Corlia</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="fonts/instrument-serif/files/instrument-serif-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top" id="top">
+    <a class="brand" href="index.html">
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#1B2233"/><path class="arc" d="M23.5 9.5A9.5 9.5 0 1 0 23.5 22.5" fill="none" stroke="#D9573B" stroke-width="3" stroke-linecap="round"/><path class="tick" d="M11.5 16.5L15 20l6.5-7.5" fill="none" stroke="#F4EFE6" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span class="brand-name">Corlia</span>
+    </a>
+    <nav class="nav" aria-label="Sections">
+      <a href="#checklist" data-section="checklist">Checklist</a>
+      <a href="#connections" data-section="connections">Connections</a>
+      <a href="#family" data-section="family">Family</a>
+    </nav>
+    <div class="top-right">
+      <div class="who"><b id="who-name"></b><span id="who-role"></span></div>
+      <button class="btn btn-quiet btn-sm" id="signout" type="button" title="Sign out"></button>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div class="children" id="children" hidden></div>
+    <section class="section" id="sec-checklist" aria-labelledby="hero-title"></section>
+    <section class="section" id="sec-connections"></section>
+    <section class="section" id="sec-family"></section>
+  </main>
+
+  <dialog id="dlg-item" aria-labelledby="dlg-item-title">
+    <form method="dialog" id="item-form" novalidate>
+      <div class="dlg-head">
+        <div class="eyebrow" id="dlg-item-eyebrow">Typed in by hand</div>
+        <h2 id="dlg-item-title">Add an assignment</h2>
+      </div>
+      <div class="dlg-body">
+        <label class="field"><span>What’s the assignment?</span>
+          <input class="input" name="title" required maxlength="200" placeholder="e.g. Read chapter 4 and annotate"></label>
+        <label class="field"><span>Class</span>
+          <input class="input" name="course" maxlength="120" list="course-list" placeholder="e.g. English 11"></label>
+        <datalist id="course-list"></datalist>
+        <div class="row-2">
+          <label class="field"><span>Due date</span><input class="input" type="date" name="date"></label>
+          <label class="field"><span>Time</span><input class="input" type="time" name="time" value="23:59"></label>
+        </div>
+        <label class="field"><span>Notes</span>
+          <textarea class="input" name="description" maxlength="2000" placeholder="Anything worth remembering"></textarea></label>
+        <div class="form-error" id="item-error" role="alert"></div>
+      </div>
+      <div class="dlg-foot">
+        <button class="btn btn-quiet" type="button" id="item-cancel">Cancel</button>
+        <button class="btn btn-ink" type="submit" id="item-save">Add to checklist</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+  <script src="https://accounts.google.com/gsi/client" async></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
