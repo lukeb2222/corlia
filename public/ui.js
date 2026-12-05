@@ -27,6 +27,8 @@ export function h(tag, attrs = {}, ...children) {
 }
 
 export async function api(path, { method = 'GET', body } = {}) {
+  // The static (GitHub Pages) edition answers these calls in the browser.
+  if (window.CORLIA_STATIC) return window.CORLIA_STATIC.api(path, { method, body });
   const res = await fetch(path, {
     method,
     headers: body ? { 'Content-Type': 'application/json' } : undefined,

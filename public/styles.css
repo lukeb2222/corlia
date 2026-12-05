@@ -479,3 +479,18 @@ dialog.closing::backdrop { animation: fade .25s reverse forwards; }
 @media print {
   body::before, .top, .toolbar, .toasts { display: none !important; }
 }
+
+/* static edition: who's-here chooser */
+.choices { display: grid; gap: 10px; }
+.choice {
+  display: grid; grid-template-columns: 34px 1fr auto; gap: 14px; align-items: center; text-align: left;
+  width: 100%; padding: 14px 16px; cursor: pointer;
+  background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+  transition: border-color .2s, transform .35s var(--ease-out), box-shadow .35s var(--ease-out);
+}
+.choice:hover { border-color: var(--ink); transform: translateY(-2px); box-shadow: 0 12px 24px -18px rgba(27, 34, 51, .5); }
+.choice .avatar { width: 34px; height: 34px; font-size: 19px; }
+.choice b { display: block; font-weight: 500; }
+.choice small { color: var(--muted); font-size: 12.5px; }
+.choice .arrow { font-size: 18px; color: var(--muted); transition: transform .35s var(--ease-out), color .2s; }
+.choice:hover .arrow { transform: translateX(4px); color: var(--ink); }

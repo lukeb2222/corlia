@@ -1,0 +1,51 @@
+// Blackbaud Assignment Center calendar feed: URL checks and parsing.
+// No server dependencies (shared with the static edition).
+import { parseIcal } from './ical.js';
+
+/** Reject feed URLs that could point the server at internal hosts (SSRF). */
+export function validateFeedUrl(raw) {
+  let url;
+  try {
+    url = new URL(String(raw).trim().replace(/^webcal:\/\//i, 'https://'));
+  } catch {
+    throw new Error('That does not look like a valid feed link');
+  }
+  if (url.protocol !== 'https:') throw new Error('Feed link must use https');
+  const host = url.hostname.toLowerCase();
+  const looksInternal =
+    host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal') ||
+    /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':') || !host.includes('.');
+  if (looksInternal) throw new Error('Feed link must be a public Blackbaud address');
+  const allow = ((typeof process !== 'undefined' && process.env?.BLACKBAUD_FEED_HOSTS) || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  if (allow.length && !allow.some((a) => host === a || host.endsWith(`.${a}`))) {
+    throw new Error(`Feed host ${host} is not in BLACKBAUD_FEED_HOSTS`);
+  }
+  return url.toString();
+}
+
+function splitCourse(summary, ev) {
+  if (ev.CATEGORIES) return { course: ev.CATEGORIES.split(',')[0].trim(), title: summary };
+  // Feeds commonly prefix the class: "AP Biology - 2: Read Chapter 5"
+  const m = summary.match(/^(.{2,60}?):\s+(.+)$/);
+  if (m) return { course: m[1].trim(), title: m[2].trim() };
+  return { course: ev.LOCATION || 'Blackbaud', title: summary };
+}
+
+export function icalToItems(text) {
+  return parseIcal(text).map((ev) => {
+    const { course, title } = splitCourse(ev.SUMMARY || 'Untitled assignment', ev);
+    const when = ev.DUE || ev.DTEND || ev.DTSTART;
+    return {
+      source: 'blackbaud',
+      externalId: `ical:${ev.UID || `${title}|${when?.iso}`}`,
+      title,
+      course,
+      description: (ev.DESCRIPTION || '').slice(0, 4000),
+      dueAt: when?.iso || null,
+      url: ev.URL || null,
+      doneAtSource: /COMPLETED/i.test(ev.STATUS || ''),
+      late: false,
+      points: null,
+    };
+  });
+}

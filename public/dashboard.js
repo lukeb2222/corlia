@@ -11,6 +11,8 @@ const state = {
   firstPaint: true,
 };
 
+const STATIC = window.CORLIA_STATIC || null;
+const LOGIN_URL = STATIC?.loginUrl || '/login';
 const $ = (id) => document.getElementById(id);
 const isParent = () => state.me?.role === 'parent';
 const active = () => state.students.find((s) => s.id === state.activeId) || null;
@@ -58,10 +60,11 @@ async function boot() {
   document.title = isParent() ? 'Corlia — Parent' : 'Corlia — My homework';
   const so = $('signout');
   so.append(icons.out(), h('span', {}, 'Sign out'));
-  so.addEventListener('click', async () => { await api('/api/logout', { method: 'POST' }); location.href = '/login'; });
+  so.addEventListener('click', async () => { await api('/api/logout', { method: 'POST' }); location.href = LOGIN_URL; });
 
   addEventListener('scroll', () => $('top').classList.toggle('scrolled', scrollY > 4), { passive: true });
   addEventListener('hashchange', route);
+  addEventListener('corlia:synced', () => refreshAll(true));
   addEventListener('resize', () => document.querySelectorAll('.seg').forEach(syncThumb));
   setupItemDialog();
 
@@ -283,10 +286,12 @@ function toolbar(s) {
   requestAnimationFrame(() => syncThumb(seg));
 
   const syncBtn = h('button', { class: 'btn', type: 'button', onclick: () => runSync(syncBtn) }, icons.sync(), 'Sync now');
-  const printBtn = h('a', {
-    class: 'btn', href: `/api/students/${s.id}/checklist.pdf?range=${state.range}`, target: '_blank', rel: 'noopener',
-    title: 'Opens a branded PDF you can print or save',
-  }, icons.print(), 'Print checklist');
+  const printBtn = STATIC
+    ? h('button', { class: 'btn', type: 'button', title: 'Opens a branded PDF you can print or save', onclick: () => STATIC.printPdf(s.id, state.range) }, icons.print(), 'Print checklist')
+    : h('a', {
+      class: 'btn', href: `/api/students/${s.id}/checklist.pdf?range=${state.range}`, target: '_blank', rel: 'noopener',
+      title: 'Opens a branded PDF you can print or save',
+    }, icons.print(), 'Print checklist');
 
   return h('div', { class: 'toolbar' },
     seg,
@@ -563,6 +568,7 @@ function renderConnections() {
     host.append(sectionHead('Connections', 'Link a child first; their school accounts will show up here.'));
     return;
   }
+  if (STATIC) return STATIC.renderConnections(host, { student: s, isParent: isParent(), rerender: renderConnections, reload: () => loadChecklist(true) });
   const c = s.connections;
   const mine = !isParent();
 
@@ -686,6 +692,7 @@ function sectionHead(title, text) {
 function renderFamily() {
   const host = $('sec-family');
   host.replaceChildren();
+  if (STATIC) return STATIC.renderFamily(host, { isParent: isParent(), rerender: renderFamily });
 
   if (!isParent()) {
     const me = state.students[0];

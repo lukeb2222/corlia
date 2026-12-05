@@ -20,6 +20,20 @@ Open http://localhost:3000 and create a student account. On a second account cho
 
 Tests: `npm test`
 
+## Live link (GitHub Pages)
+
+**https://lukeb2222.github.io/corlia/**
+
+This is the no-server edition. It runs entirely in the browser:
+
+- Everything (assignments, connections, settings) is saved in that browser on that device. Use **Family → Save a backup** to move it to another device.
+- Student and parent views live on the same device. Switch between them from the **Family** page.
+- **Google Classroom:** create an OAuth client ID (type "Web application") in Google Cloud with `https://lukeb2222.github.io` as an authorized JavaScript origin, enable the Classroom API, and paste the client ID on the Connections page.
+- **Blackbaud:** paste the Assignment Center calendar link. If the school blocks the browser from reading it, download the `.ics` file and upload it instead.
+- **Duplicate checks with Claude (optional):** paste an Anthropic API key on the Connections page. It is stored only in that browser. Without it, rule-based matching still merges clear duplicates.
+
+Rebuild and publish: `npm run build:pages`, then push the `pages-dist/` folder to the `gh-pages` branch.
+
 ## Deploy (Render)
 
 1. On https://render.com, sign in with GitHub and give Render access to this repository.
