@@ -8,6 +8,8 @@
 // The agent signs in the same way the Blackbaud website does, then reads
 // Assignment Center. It only reads; it never submits or changes anything.
 
+import { parseUsDateTime, defaultTz } from '../tz.js';
+
 const SIGNIN = '/api/SignIn';
 const ASSIGNMENTS = '/api/DataDirect/AssignmentCenterAssignments/';
 
@@ -84,8 +86,10 @@ function pickN(o, field) {
   return undefined;
 }
 
-function toIso(v) {
+function toIso(v, tz) {
   if (v === undefined || v === null || v === '') return null;
+  const us = parseUsDateTime(v, tz); // Blackbaud's "12/5/2026 11:59 PM" is school-local time
+  if (us) return us;
   const ms = /\/Date\((-?\d+)/.exec(String(v));
   const d = ms ? new Date(Number(ms[1])) : new Date(v);
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
@@ -112,13 +116,13 @@ export function findAssignmentRows(json, depth = 0, out = []) {
   return out;
 }
 
-export function mapAssignments(rows, host) {
+export function mapAssignments(rows, host, tz = defaultTz()) {
   const seen = new Set();
   const items = [];
   for (const r of rows) {
     const id = pickN(r, 'id');
     const title = stripHtml(pickN(r, 'title'));
-    const dueAt = toIso(pickN(r, 'due'));
+    const dueAt = toIso(pickN(r, 'due'), tz);
     const key = id !== undefined ? String(id) : `${title}|${dueAt}`;
     if (!title || seen.has(key)) continue;
     seen.add(key);
@@ -172,7 +176,7 @@ async function getJson(host, path, session) {
  * from different addresses over the years, so each is tried until one has work.
  * The returned list carries a `diagnostic` note describing what was received.
  */
-export async function fetchAssignments(host, session, { sinceDays = 21, aheadDays = 60 } = {}) {
+export async function fetchAssignments(host, session, { sinceDays = 21, aheadDays = 60, tz } = {}) {
   const range = { dateStart: mdy(new Date(Date.now() - sinceDays * 864e5)), dateEnd: mdy(new Date(Date.now() + aheadDays * 864e5)) };
   const endpoints = [
     `/api/DataDirect/AssignmentCenterAssignments/?${new URLSearchParams({ format: 'json', filter: '2', ...range, persona: '2', statusList: '', sectionList: '' })}`,
@@ -184,7 +188,7 @@ export async function fetchAssignments(host, session, { sinceDays = 21, aheadDay
     const r = await getJson(host, ep, session);
     const name = ep.split('?')[0];
     if (!r.json) { notes.push(`${name} → ${r.status}${r.isHtml ? ' (web page)' : ''}`); continue; }
-    const items = mapAssignments(findAssignmentRows(r.json), host);
+    const items = mapAssignments(findAssignmentRows(r.json), host, tz);
     if (items.length) {
       items.diagnostic = `${name} → ${items.length} assignments`;
       return items;
@@ -201,16 +205,16 @@ export async function fetchAssignments(host, session, { sinceDays = 21, aheadDay
 const sessions = new Map(); // key -> { cookie, userId, at }
 const SESSION_MS = 20 * 60_000;
 
-export async function fetchWithLogin({ host, username, password }) {
+export async function fetchWithLogin({ host, username, password, tz }) {
   const key = `${host}|${username}`;
   let s = sessions.get(key);
   if (s && Date.now() - s.at < SESSION_MS) {
-    try { return await fetchAssignments(host, s); }
+    try { return await fetchAssignments(host, s, { tz }); }
     catch (err) { if (!err.expired) throw err; }
   }
   s = { ...(await signIn(host, username, password)), at: Date.now() };
   sessions.set(key, s);
-  return fetchAssignments(host, s);
+  return fetchAssignments(host, s, { tz });
 }
 
 export const forgetSession = (host, username) => sessions.delete(`${host}|${username}`);

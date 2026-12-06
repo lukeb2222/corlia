@@ -16,7 +16,7 @@ export { validateFeedUrl, icalToItems, checkIcalText };
 
 // ---------------- iCal feed ----------------
 
-export async function fetchIcalItems(feedUrl) {
+export async function fetchIcalItems(feedUrl, { tz } = {}) {
   const url = validateFeedUrl(feedUrl);
   // Follow up to 3 redirects by hand, re-checking each hop so a link can't steer the server inward.
   let res, at = url;
@@ -32,7 +32,7 @@ export async function fetchIcalItems(feedUrl) {
   const text = await res.text();
   if (text.length > 5_000_000) throw new Error('Blackbaud feed is unexpectedly large');
   checkIcalText(text, res.headers.get('content-type') || '');
-  const items = icalToItems(text);
+  const items = icalToItems(text, { tz });
   if (!items.length) items.diagnostic = 'The calendar feed worked but had no assignments in it right now.';
   return items;
 }

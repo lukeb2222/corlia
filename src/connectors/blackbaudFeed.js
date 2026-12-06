@@ -47,8 +47,8 @@ export function checkIcalText(text, contentType = '') {
   throw new Error('That link didn’t return a calendar. Copy the calendar feed link from Assignment Center, or use the Sign in tab instead.');
 }
 
-export function icalToItems(text) {
-  return parseIcal(text).map((ev) => {
+export function icalToItems(text, { tz } = {}) {
+  return parseIcal(text, { tz }).map((ev) => {
     const { course, title } = splitCourse(ev.SUMMARY || 'Untitled assignment', ev);
     const when = ev.DUE || ev.DTEND || ev.DTSTART;
     return {

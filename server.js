@@ -9,8 +9,10 @@ import * as google from './src/connectors/googleClassroom.js';
 import * as blackbaud from './src/connectors/blackbaud.js';
 import * as bbLogin from './src/connectors/blackbaudLogin.js';
 import { encrypt } from './src/secrets.js';
-import { syncStudent, startScheduler } from './src/agent.js';
+import { syncStudent, startScheduler, studentTz, resetImport } from './src/agent.js';
 import { buildChecklist, serialize } from './src/checklist.js';
+import { splitCanonical } from './src/merge.js';
+import { validTz } from './src/tz.js';
 import { renderChecklistPdf } from './src/pdf.js';
 import { aiEnabled } from './src/ai.js';
 import { sendMail, mailConfigured } from './src/mail.js';
@@ -366,19 +368,34 @@ app.post('/api/family/code', auth.requireUser, auth.requireRole('student'), (req
   res.json({ familyCode: req.user.familyCode });
 });
 
+// ---------- time zone ----------
+// Each family's "today" is their own. The browser tells us its zone.
+const viewerTz = (viewer, student) => (validTz(viewer?.tz) ? viewer.tz : studentTz(student));
+app.post('/api/me/timezone', auth.requireUser, (req, res) => {
+  const tz = str(req.body.tz, 64);
+  if (!validTz(tz)) return bad(res, 'Unknown time zone');
+  const changed = req.user.tz !== tz;
+  req.user.tz = tz;
+  if (changed) {
+    db.save();
+    if (req.user.role === 'student' && Object.keys(req.user.connections || {}).length) syncOnce(req.user).catch(() => {});
+  }
+  res.json({ tz, changed });
+});
+
 // ---------- checklist ----------
 app.get('/api/students/:studentId/checklist', auth.requireUser, (req, res) => {
   const s = studentParam(req, res);
   if (!s) return;
   const range = ['today', 'week', 'all'].includes(req.query.range) ? req.query.range : 'week';
-  res.json(buildChecklist(db.assignmentsFor(s.id), { range }));
+  res.json(buildChecklist(db.assignmentsFor(s.id), { range, tz: viewerTz(req.user, s) }));
 });
 
 app.get('/api/students/:studentId/checklist.pdf', auth.requireUser, (req, res) => {
   const s = studentParam(req, res);
   if (!s) return;
   const range = ['today', 'week', 'all'].includes(req.query.range) ? req.query.range : 'week';
-  const checklist = buildChecklist(db.assignmentsFor(s.id), { range });
+  const checklist = buildChecklist(db.assignmentsFor(s.id), { range, tz: viewerTz(req.user, s) });
   const safeName = s.name.replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '') || 'student';
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `${req.query.download ? 'attachment' : 'inline'}; filename="Corlia-${safeName}-${new Date().toISOString().slice(0, 10)}.pdf"`);
@@ -478,13 +495,27 @@ app.delete('/api/assignments/:id', auth.requireUser, (req, res) => {
   res.json({ ok: true });
 });
 
+// "Not the same": separate an item Corlia merged by mistake. It stays separate.
+app.post('/api/assignments/:id/split', auth.requireUser, (req, res) => {
+  const a = db.assignmentById(req.params.id);
+  if (!a || !auth.canViewStudent(req.user, a.studentId)) return bad(res, 'Assignment not found', 404);
+  const made = splitCanonical(db.load().assignments, a, { newId: () => db.id('hw') });
+  if (!made.length) return bad(res, 'This item isn’t merged from more than one place');
+  db.save();
+  res.json({ items: [serialize(a), ...made.map(serialize)] });
+});
+
 // ---------- sync ----------
 const syncing = new Map();
+/** One sync per student at a time; callers that overlap share the same run. */
+function syncOnce(s) {
+  if (!syncing.has(s.id)) syncing.set(s.id, syncStudent(s).finally(() => syncing.delete(s.id)));
+  return syncing.get(s.id);
+}
 app.post('/api/students/:studentId/sync', auth.requireUser, wrap(async (req, res) => {
   const s = studentParam(req, res);
   if (!s) return;
-  if (!syncing.has(s.id)) syncing.set(s.id, syncStudent(s).finally(() => syncing.delete(s.id)));
-  const summary = await syncing.get(s.id);
+  const summary = await syncOnce(s);
   res.json({ summary, student: studentCard(s, req.user, req) });
 }));
 
@@ -554,13 +585,14 @@ async function finishGoogleLogin(req, res, st) {
   let classroom = false;
   if (user.role === 'student' && google.hasClassroomScopes(t.scope)) {
     user.connections ||= {};
+    if (!user.connections.google) resetImport(user, 'google');
     user.connections.google = googleTokens(t, user.connections.google);
     classroom = true;
   }
   const linked = acceptInvite(user, st.invite);
   db.save();
   auth.createSession(res, user.id);
-  if (classroom) syncStudent(user).catch(() => {});
+  if (classroom) syncOnce(user).catch(() => {});
   if (linked) return res.redirect(afterLogin(user, linked));
   if (user.role === 'student' && classroom) return res.redirect(`/student?connected=${encodeURIComponent('Google Classroom')}${created ? '&welcome=1' : ''}`);
   if (user.role === 'student' && !user.connections?.google) return res.redirect('/student?connectError=' + encodeURIComponent('Signed in. Classroom access wasn’t granted. Tick the Classroom boxes to bring in assignments.') + '#connections');
@@ -576,9 +608,10 @@ app.get('/auth/google/callback', wrap(async (req, res) => {
     const tokens = await google.exchangeCode(String(req.query.code));
     if (!google.hasClassroomScopes(tokens.scope)) return back(res, 'student', 'Classroom access wasn’t granted. Tick the Classroom boxes on Google’s screen.', false);
     const s = db.userById(st.studentId);
+    if (!s.connections.google) resetImport(s, 'google');
     s.connections.google = googleTokens(tokens, s.connections.google);
     db.save();
-    syncStudent(s).catch(() => {});
+    syncOnce(s).catch(() => {});
     back(res, 'student', 'Google Classroom');
   } catch (err) {
     back(res, 'student', err.message, false);
@@ -637,9 +670,10 @@ app.post('/api/students/:studentId/connections/blackbaud-login', auth.requireUse
     const items = await bbLogin.fetchWithLogin({ host, username, password });
     s.connections.blackbaud = { ...(s.connections.blackbaud || {}), login: { host, username, password: encrypt(password), connectedAt: new Date().toISOString() } };
     delete s.connections.blackbaud.icalUrl; // one Blackbaud source at a time, so nothing is listed twice
+    resetImport(s, 'blackbaud-login');
     db.save();
     bbLoginTries.delete(s.id);
-    const summary = await syncStudent(s);
+    const summary = await syncOnce(s);
     res.json({ found: items.length, note: items.diagnostic || null, summary, student: studentCard(s, req.user, req) });
   } catch (err) {
     bad(res, err.message);
@@ -656,8 +690,9 @@ app.post('/api/students/:studentId/connections/blackbaud-ical', auth.requireUser
     const items = await blackbaud.fetchIcalItems(url);
     s.connections.blackbaud = { ...(s.connections.blackbaud || {}), icalUrl: url };
     delete s.connections.blackbaud.login;
+    resetImport(s, 'blackbaud-ical');
     db.save();
-    const summary = await syncStudent(s);
+    const summary = await syncOnce(s);
     res.json({ found: items.length, note: items.diagnostic || null, summary, student: studentCard(s, req.user, req) });
   } catch (err) {
     bad(res, err.message.startsWith('Blackbaud') || err.message.startsWith('Feed') || err.message.startsWith('That') ? err.message : `Couldn’t read that feed: ${err.message}`);
@@ -678,6 +713,7 @@ app.delete('/api/students/:studentId/connections/:kind', auth.requireUser, (req,
     if (c.blackbaud) delete c.blackbaud.login;
   }
   else if (kind === 'blackbaud-sky') { if (c.blackbaud) { delete c.blackbaud.sky; delete c.blackbaud.skyUserId; } }
+  if (['google', 'blackbaud-ical', 'blackbaud-login', 'blackbaud-sky'].includes(kind)) resetImport(s, kind);
   else return bad(res, 'Unknown connection', 404);
   db.save();
   res.json({ student: studentCard(s, req.user, req) });

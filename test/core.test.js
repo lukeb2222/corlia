@@ -89,11 +89,18 @@ test('agent merges cross-platform duplicates and keeps distinct work', async () 
     assert.equal(s2.created, 0);
     assert.equal(db.assignmentsFor('stu_t').filter((a) => !a.archived).length, 9);
 
-    // Checklist: overdue PS11 shows; museum (done, yesterday) shows as recently finished.
+    // First connection: work already past due starts checked off (no backlog to tick through).
+    assert.ok(s1.preChecked >= 1, JSON.stringify(s1));
+    const ps11 = list.find((a) => a.title === 'Problem Set 11 (Limits)');
+    assert.equal(ps11.done, true);
+    assert.equal(ps11.doneBy, 'import');
     const cl = buildChecklist(db.assignmentsFor('stu_t'), { range: 'week' });
     assert.equal(cl.stats.mergedDuplicates, 4);
-    assert.ok(cl.groups.some((g) => g.label === 'Overdue'));
+    assert.ok(!cl.groups.some((g) => g.label === 'Overdue'));
     assert.ok(cl.groups.some((g) => g.label === 'Recently finished'));
+    assert.equal(cl.stats.overdue, 0);
+    // Upcoming work is untouched.
+    assert.equal(list.find((a) => a.title === 'Read Act II').done, null);
 
     // A typed-in entry merges with the real one when it later appears.
     const manual = { id: 'hw_manual', studentId: 'stu_t', title: 'Chem ch 9 worksheet', course: 'Chemistry Honors', description: '',

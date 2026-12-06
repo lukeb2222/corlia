@@ -4,7 +4,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { h, icons, toast } from '../public/ui.js';
 import { buildChecklist, serialize } from '../src/checklist.js';
-import { mergeItems } from '../src/merge.js';
+import { mergeItems, splitCanonical } from '../src/merge.js';
 import { fetchClassroomItems, SCOPES } from '../src/connectors/classroomApi.js';
 import { validateFeedUrl, icalToItems } from '../src/connectors/blackbaudFeed.js';
 import { judgeWith, DEFAULT_MODEL } from '../src/aiCore.js';
@@ -152,7 +152,12 @@ function sync({ interactive }) {
       if (r.status === 'fulfilled') { okFeeds.push(feed); items.push(...r.value.map((it) => ({ ...it, feed }))); }
       else errors.push({ feed, error: r.reason?.message || String(r.reason) });
     });
-    const result = await mergeItems(store.assignments, STUDENT_ID, items, okFeeds, { judge, newId });
+    const imported = new Set(store.importedFeeds || []);
+    const legacy = !Array.isArray(store.importedFeeds);
+    const existing = legacy ? new Set(store.assignments.flatMap((a) => a.sources.map((x) => x.feed))) : new Set();
+    const initialFeeds = okFeeds.filter((f) => !imported.has(f) && !existing.has(f));
+    const result = await mergeItems(store.assignments, STUDENT_ID, items, okFeeds, { judge, newId, initialFeeds });
+    store.importedFeeds = [...new Set([...imported, ...okFeeds])];
     store.student.lastSyncAt = new Date().toISOString();
     store.student.lastSyncErrors = errors;
     persist();
@@ -214,6 +219,14 @@ function route(path, method, body = {}) {
     store.assignments.push(a);
     persist();
     return { assignment: serialize(a) };
+  }
+
+  if ((m = p.match(/^\/api\/assignments\/([^/]+)\/split$/)) && method === 'POST') {
+    const a = findAssignment(m[1]);
+    const made = splitCanonical(store.assignments, a, { newId });
+    if (!made.length) fail('This item isn’t merged from more than one place');
+    persist();
+    return { items: [serialize(a), ...made.map(serialize)] };
   }
 
   if ((m = p.match(/^\/api\/assignments\/([^/]+)$/))) {

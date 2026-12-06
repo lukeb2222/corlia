@@ -4,6 +4,7 @@
 //   2. merge cross-platform duplicates (rules first, an AI judge for unclear pairs),
 //   3. archive items that vanished from a feed that synced fine.
 import { matchScore, AUTO_MERGE, ASK_AI } from './dedupe.js';
+import { dayKey, defaultTz } from './tz.js';
 
 const now = () => new Date().toISOString();
 const randomId = () => `hw_${Math.random().toString(16).slice(2, 10)}${Date.now().toString(16).slice(-6)}`;
@@ -43,6 +44,7 @@ function attach(canon, item) {
     course: item.course,
     url: item.url || null,
     dueAt: item.dueAt,
+    postedAt: item.postedAt || null,
     doneAtSource: Boolean(item.doneAtSource),
     seenAt: now(),
     stale: false,
@@ -63,21 +65,82 @@ function refresh(canon) {
     const g = live.find((s) => s.source === 'google');
     if (g && live.length > 1) { canon.title = g.title; canon.course = g.course; }
   }
+  canon.postedAt = live.map((s) => s.postedAt).filter(Boolean).sort()[0] || null;
   canon.doneAtSource = live.some((s) => s.doneAtSource);
   canon.updatedAt = now();
 }
 
 const sourceKey = (source, externalId) => `${source}|${externalId}`;
 const hasSourceType = (canon, source) => canon.sources.some((s) => s.source === source && !s.stale);
+const liveTypes = (canon) => new Set(canon.sources.filter((s) => !s.stale).map((s) => s.source));
+const keys = (canon) => canon.sources.map((s) => sourceKey(s.source, s.externalId));
+/** Someone said these are different ("Not the same"): never merge them again. */
+const keptApart = (a, b) => {
+  const ka = new Set(a.keepApart || []), kb = new Set(b.keepApart || []);
+  return keys(b).some((k) => ka.has(k)) || keys(a).some((k) => kb.has(k));
+};
+
+/** Fold `from` into `into`: sources, check marks, notes. */
+function absorb(into, from, note) {
+  into.sources.push(...from.sources);
+  if (from.done !== null && from.done !== undefined && (into.done === null || into.done === undefined || (from.doneUpdatedAt || '') > (into.doneUpdatedAt || ''))) {
+    into.done = from.done; into.doneBy = from.doneBy; into.doneUpdatedAt = from.doneUpdatedAt;
+  }
+  into.parentReviewed = Boolean(into.parentReviewed || from.parentReviewed);
+  if ((from.description || '').length > (into.description || '').length) into.description = from.description;
+  into.keepApart = [...new Set([...(into.keepApart || []), ...(from.keepApart || [])])];
+  into.mergeNotes = [...(into.mergeNotes || []), ...(from.mergeNotes || []), { at: now(), by: 'rules', note }];
+  into.manual = false;
+  into.archived = false;
+  refresh(into);
+}
+
+/**
+ * Second look across everything already on the list: two items that each came
+ * from a different system and turn out to be the same work are folded together.
+ * Strongest matches go first, so a "Check GC" placeholder joins its best partner.
+ */
+function consolidate(all, studentId, tz) {
+  const live = all.filter((a) => a.studentId === studentId && !a.archived && a.sources.some((s) => !s.stale));
+  const pairs = [];
+  for (let i = 0; i < live.length; i++) {
+    for (let j = i + 1; j < live.length; j++) {
+      const A = live[i], B = live[j];
+      const ta = liveTypes(A), tb = liveTypes(B);
+      if ([...ta].some((t) => tb.has(t))) continue;
+      const score = matchScore(A, B, { tz });
+      if (score >= AUTO_MERGE && !keptApart(A, B)) pairs.push({ A, B, score });
+    }
+  }
+  pairs.sort((x, y) => y.score - x.score);
+  const gone = new Set();
+  let merged = 0;
+  for (const { A, B, score } of pairs) {
+    if (gone.has(A) || gone.has(B)) continue;
+    const ta = liveTypes(A), tb = liveTypes(B);
+    if ([...ta].some((t) => tb.has(t)) || keptApart(A, B)) continue;
+    // Keep the Classroom-backed one: it has the teacher's full wording.
+    const [into, from] = tb.has('google') && !ta.has('google') ? [B, A] : [A, B];
+    absorb(into, from, `Merged “${from.title}” into “${into.title}” (score ${score.toFixed(2)})`);
+    gone.add(from);
+    merged++;
+  }
+  if (gone.size) {
+    for (let i = all.length - 1; i >= 0; i--) if (gone.has(all[i])) all.splice(i, 1);
+  }
+  return merged;
+}
 
 /**
  * @param {object[]} all       every assignment (mutated in place; new ones are pushed)
  * @param {string} studentId
  * @param {object[]} items     normalized items from the connectors, each with a `feed`
  * @param {string[]} okFeeds   feeds that synced without error
- * @param {{judge?: Function, newId?: Function}} opts  judge(pairs) -> Map|null
+ * @param {{judge?: Function, newId?: Function, tz?: string, initialFeeds?: string[]}} opts
+ *   judge(pairs) -> Map|null. initialFeeds: feeds being imported for the first
+ *   time; their past-due work starts checked off so nobody faces a backlog.
  */
-export async function mergeItems(all, studentId, items, okFeeds, { judge = async () => null, newId = randomId } = {}) {
+export async function mergeItems(all, studentId, items, okFeeds, { judge = async () => null, newId = randomId, tz = defaultTz(), initialFeeds = [] } = {}) {
   // Typed-in items are candidates too, so a manual entry merges with the real one when it appears.
   const mine = all.filter((a) => a.studentId === studentId);
 
@@ -95,7 +158,7 @@ export async function mergeItems(all, studentId, items, okFeeds, { judge = async
     const hit = index.get(key);
     if (!hit) { fresh.push(it); continue; }
     Object.assign(hit.src, {
-      title: it.title, course: it.course, url: it.url || hit.src.url, dueAt: it.dueAt,
+      title: it.title, course: it.course, url: it.url || hit.src.url, dueAt: it.dueAt, postedAt: it.postedAt || hit.src.postedAt || null,
       doneAtSource: Boolean(it.doneAtSource), seenAt: now(), stale: false,
     });
     if (it.description && it.description.length > hit.canon.description.length) hit.canon.description = it.description;
@@ -114,7 +177,8 @@ export async function mergeItems(all, studentId, items, okFeeds, { judge = async
     let top = null;
     for (const c of candidates) {
       if (hasSourceType(c, it.source)) continue; // only merge across platforms
-      const score = matchScore(it, c);
+      if ((c.keepApart || []).includes(sourceKey(it.source, it.externalId))) continue;
+      const score = matchScore(it, c, { tz });
       if (!top || score > top.score) top = { canon: c, score };
     }
     return top;
@@ -158,6 +222,18 @@ export async function mergeItems(all, studentId, items, okFeeds, { judge = async
   }
   all.push(...created);
 
+  // Starting fresh: work that was already due before today counts as done.
+  const today = dayKey(new Date(), tz);
+  let preChecked = 0;
+  for (const c of created) {
+    const s = c.sources[0];
+    if (!s || !initialFeeds.includes(s.feed) || !c.dueAt || c.done !== null) continue;
+    if (dayKey(c.dueAt, tz) < today) {
+      c.done = true; c.doneBy = 'import'; c.doneUpdatedAt = now();
+      preChecked++;
+    }
+  }
+
   // 4. Items that vanished from a feed that synced fine were deleted upstream.
   let archived = 0;
   for (const a of mine) {
@@ -172,8 +248,13 @@ export async function mergeItems(all, studentId, items, okFeeds, { judge = async
     else refresh(a);
   }
 
+  // 5. Second look over the whole list for duplicates that slipped through.
+  const consolidated = consolidate(all, studentId, tz);
+
   return {
     fetched: items.length,
+    consolidated,
+    preChecked,
     updated,
     created: created.length,
     autoMerged,
@@ -183,4 +264,38 @@ export async function mergeItems(all, studentId, items, okFeeds, { judge = async
     aiUnavailable: queue.length > 0 && !aiConsulted,
     archived,
   };
+}
+
+/**
+ * "Not the same": undo a merge. Classroom stays on the original item; every
+ * other system's entry becomes its own item again. The two are remembered as
+ * different, so later syncs never merge them back.
+ */
+export function splitCanonical(all, canon, { newId = randomId } = {}) {
+  const live = canon.sources.filter((s) => !s.stale);
+  if (live.length < 2) return [];
+  const keepType = live.some((s) => s.source === 'google') ? 'google' : live[0].source;
+  const moving = canon.sources.filter((s) => s.source !== keepType);
+  canon.sources = canon.sources.filter((s) => s.source === keepType);
+  const made = [];
+  for (const type of [...new Set(moving.map((s) => s.source))]) {
+    const srcs = moving.filter((s) => s.source === type);
+    const first = srcs.find((s) => !s.stale) || srcs[0];
+    const c = newCanonical(canon.studentId, { ...first, description: '' }, newId);
+    c.sources = srcs;
+    c.done = canon.done; c.doneBy = canon.doneBy; c.doneUpdatedAt = canon.doneUpdatedAt;
+    c.keepApart = keys(canon);
+    c.mergeNotes = [{ at: now(), by: 'person', note: `Separated from “${canon.title}”` }];
+    canon.keepApart = [...new Set([...(canon.keepApart || []), ...keys(c)])];
+    refresh(c);
+    c.title = first.title; c.course = first.course;
+    made.push(c);
+  }
+  canon.mergeNotes.push({ at: now(), by: 'person', note: `Separated from “${made.map((c) => c.title).join('”, “')}”` });
+  const g = canon.sources.find((s) => !s.stale) || canon.sources[0];
+  if (g) { canon.title = g.title; canon.course = g.course; }
+  refresh(canon);
+  if (g) { canon.title = g.title; canon.course = g.course; }
+  all.push(...made);
+  return made;
 }

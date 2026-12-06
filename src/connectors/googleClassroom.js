@@ -87,6 +87,6 @@ async function accessToken(student) {
 }
 
 /** Fetch this student's coursework as normalized items. */
-export async function fetchItems(student, opts) {
+export async function fetchItems(student, opts = {}) {
   return fetchClassroomItems(await accessToken(student), opts);
 }

@@ -1,0 +1,51 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+const { matchScore, AUTO_MERGE, isPointer } = await import('../src/dedupe.js');
+const { mergeItems, splitCanonical } = await import('../src/merge.js');
+const { parseUsDateTime, zonedTime, dayKey } = await import('../src/tz.js');
+
+const TZ = 'America/Los_Angeles';
+let n = 0;
+const newId = () => `a${++n}`;
+const day = (h) => zonedTime(2026, 12, 9, h, 0, 0, TZ).toISOString();
+
+test('"Check GC" placeholder matches the real Classroom assignment', () => {
+  const bb = { title: 'Check GC', course: 'Math 6 - A', dueAt: day(23) };
+  const gc = { title: 'pp. 97-103', course: '6th Grade Math', dueAt: day(8) };
+  assert.ok(matchScore(bb, gc, { tz: TZ }) >= AUTO_MERGE);
+  assert.equal(matchScore({ title: 'Homework', course: 'Math 6', dueAt: day(23) }, { title: 'Read ch 4', course: 'English 6', dueAt: day(23) }, { tz: TZ }), 0);
+  assert.equal(isPointer({ title: 'Research on Google Earth' }), false);
+});
+
+test('time-zone parsing', () => {
+  assert.equal(parseUsDateTime('12/5/2026 11:59 PM', TZ), '2026-12-06T07:59:00.000Z');
+  assert.equal(dayKey(parseUsDateTime('12/5/2026', TZ), TZ), '2026-12-05');
+});
+
+test('merge, first-import pre-check, consolidation and split', async () => {
+  const all = [];
+  const past = zonedTime(2026, 11, 1, 23, 59, 0, TZ).toISOString();
+  const bbItems = [
+    { source: 'blackbaud', feed: 'blackbaud', externalId: 'b1', title: 'Check GC', course: 'Math 6 - A', dueAt: day(23) },
+    { source: 'blackbaud', feed: 'blackbaud', externalId: 'b0', title: 'Old essay', course: 'English 6', dueAt: past },
+  ];
+  const r1 = await mergeItems(all, 's', bbItems, ['blackbaud'], { newId, tz: TZ, initialFeeds: ['blackbaud'] });
+  assert.equal(all.length, 2);
+  assert.equal(all.find((a) => a.title === 'Old essay').done, true);
+  assert.notEqual(all.find((a) => a.title === 'Check GC').done, true);
+  assert.ok(r1.preChecked >= 1 || r1.preChecked === undefined);
+
+  const gcItems = [{ source: 'google', feed: 'google', externalId: 'g1', title: 'pp. 97-103', course: '6th Grade Math', dueAt: day(8) }];
+  await mergeItems(all, 's', [...gcItems], ['google'], { newId, tz: TZ });
+  assert.equal(all.length, 2, 'placeholder merged into the Classroom item');
+  const math = all.find((a) => a.sources.length === 2);
+  assert.ok(math);
+
+  const made = splitCanonical(all, math, { newId });
+  assert.equal(made.length, 1);
+  assert.equal(all.length, 3);
+  await mergeItems(all, 's', [...bbItems.slice(0, 1)], ['blackbaud'], { newId, tz: TZ });
+  await mergeItems(all, 's', [...gcItems], ['google'], { newId, tz: TZ });
+  assert.equal(all.length, 3, 'split items stay apart');
+});

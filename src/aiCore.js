@@ -8,6 +8,7 @@ For each pair, decide whether both entries describe the SAME piece of student wo
 - Teachers often word the same task differently, abbreviate class names ("AP Bio (2)" = "AP Biology – Period 2"), or post slightly different due times.
 - Different numbered work (Problem Set 11 vs 12, Chapter 5 vs 6, Act I vs Act II) is NOT the same.
 - A reading and the questions about that reading are different tasks unless the descriptions make clear they are one.
+- Blackbaud entries are often only placeholders that point to Google Classroom: "Check GC", "HW on Google Classroom", "see Classroom", or just "Math homework". When such a placeholder and a specific Classroom assignment are for the same subject on the same day, they ARE the same work (for example "Check GC" in "Math 6 - A" and "pp. 97-103" in "6th Grade Math"). Class names may differ between systems ("Pre-Algebra" can be the Math class).
 - If you are unsure, answer same_assignment=false with confidence "low": a duplicate is harmless, a wrongly hidden assignment is not.`;
 
 const SCHEMA = {

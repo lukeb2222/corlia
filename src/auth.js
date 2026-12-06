@@ -106,6 +106,7 @@ export const publicUser = (u) => ({
   grade: u.grade,
   school: u.school,
   hasPassword: Boolean(u.passHash),
+  tz: u.tz || null,
 });
 
 // Short, human-typeable code a student shares with a parent to link accounts.

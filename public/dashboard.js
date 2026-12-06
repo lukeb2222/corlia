@@ -78,20 +78,29 @@ async function boot() {
   if (p.has('welcome') && !p.has('connected') && !isParent()) toast('Welcome to Corlia.');
   if (['connected', 'connectError', 'linked', 'linkError', 'welcome'].some((k) => p.has(k))) history.replaceState(null, '', location.pathname + location.hash);
 
+  // Tell the server which time zone this family is in, so "today" is their today.
+  let tzChanged = false;
+  if (!STATIC) {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (tz && tz !== state.me.tz) {
+      try { tzChanged = (await api('/api/me/timezone', { method: 'POST', body: { tz } })).changed; } catch { /* keep going */ }
+    }
+  }
+
   renderChildren();
   route();
   await loadChecklist();
-  if (!STATIC) autoSync();
+  if (!STATIC) autoSync(tzChanged);
   // Keep the page fresh while it's open.
   setInterval(() => { if (document.visibilityState === 'visible') refreshAll(true); }, 5 * 60_000);
 }
 
 // When the page opens, have the agent check for new work if it hasn't lately
 // (servers on free hosting sleep, so the timed sync may not have run).
-async function autoSync() {
+async function autoSync(force = false) {
   const s = active();
   if (!s || !hasConnection(s)) return;
-  if (s.lastSyncAt && Date.now() - new Date(s.lastSyncAt) < 15 * 60_000) return;
+  if (!force && s.lastSyncAt && Date.now() - new Date(s.lastSyncAt) < 15 * 60_000) return;
   try {
     const out = await api(`/api/students/${s.id}/sync`, { method: 'POST' });
     Object.assign(s, out.student);
@@ -420,7 +429,11 @@ function details(it) {
   const prov = h('div', { class: 'provenance' });
   if (it.manual) prov.append(h('span', {}, `Typed in by ${it.addedBy || 'hand'}.`));
   if (it.doneAtSource && it.done) prov.append(h('span', {}, 'Marked turned in at school.'));
+  else if (it.done && it.doneBy === 'import') prov.append(h('span', {}, 'Checked off automatically: it was already past due when this account was connected.'));
   else if (it.done && it.doneBy) prov.append(h('span', {}, `Checked off by ${it.doneBy === 'parent' ? 'a parent' : firstName(s?.name) || 'the student'}.`));
+  for (const a of it.alsoAs || []) {
+    prov.append(h('span', {}, `${a.source === 'google' ? 'Classroom' : a.source === 'blackbaud' ? 'Blackbaud' : 'Also'} listed it as “${a.title}”.`));
+  }
   for (const n of it.mergeNotes.slice(-3)) {
     prov.append(h('span', { class: n.by === 'ai' ? 'ai' : '' }, n.by === 'ai' ? `Corlia’s agent: ${n.note}` : n.note));
   }
@@ -442,6 +455,21 @@ function details(it) {
         } catch (err) { toast(err.message, { error: true }); btn.disabled = false; }
       },
     }, it.parentReviewed ? 'Clear review' : 'Mark reviewed'));
+  }
+  if (it.merged) {
+    actions.append(h('button', {
+      class: 'btn btn-sm btn-quiet', type: 'button', title: 'Corlia joined these because they looked like the same assignment',
+      onclick: async (e) => {
+        if (!confirm('Show these as separate assignments? Corlia won’t join them again.')) return;
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        try {
+          await api(`/api/assignments/${it.id}/split`, { method: 'POST' });
+          toast('Separated. Corlia will keep them apart.');
+          await loadChecklist(true);
+        } catch (err) { toast(err.message, { error: true }); btn.disabled = false; }
+      },
+    }, 'Not the same assignment'));
   }
   if (it.manual) {
     actions.append(

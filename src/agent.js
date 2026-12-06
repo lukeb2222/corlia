@@ -9,15 +9,20 @@ import * as blackbaud from './connectors/blackbaud.js';
 import * as bbLogin from './connectors/blackbaudLogin.js';
 import { decrypt } from './secrets.js';
 import { mergeItems } from './merge.js';
+import { validTz, defaultTz } from './tz.js';
+
+/** The family's time zone (sent by their browser), else the server's. */
+export const studentTz = (s) => (validTz(s?.tz) ? s.tz : process.env.TZ && validTz(process.env.TZ) ? process.env.TZ : defaultTz());
 import { judgeDuplicates } from './ai.js';
 
 async function collect(student) {
   const c = student.connections || {};
+  const tz = studentTz(student);
   const jobs = [];
-  if (c.google?.refreshToken || c.google?.accessToken) jobs.push(['google', () => google.fetchItems(student)]);
-  if (c.blackbaud?.icalUrl) jobs.push(['blackbaud-ical', () => blackbaud.fetchIcalItems(c.blackbaud.icalUrl)]);
+  if (c.google?.refreshToken || c.google?.accessToken) jobs.push(['google', () => google.fetchItems(student, { tz })]);
+  if (c.blackbaud?.icalUrl) jobs.push(['blackbaud-ical', () => blackbaud.fetchIcalItems(c.blackbaud.icalUrl, { tz })]);
   const L = c.blackbaud?.login;
-  if (L) jobs.push(['blackbaud-login', () => bbLogin.fetchWithLogin({ host: L.host, username: L.username, password: decrypt(L.password) })]);
+  if (L) jobs.push(['blackbaud-login', () => bbLogin.fetchWithLogin({ host: L.host, username: L.username, password: decrypt(L.password), tz })]);
   if (c.blackbaud?.sky?.refreshToken) jobs.push(['blackbaud-sky', () => blackbaud.fetchSkyItems(student)]);
 
   const results = await Promise.allSettled(jobs.map(([, fn]) => fn()));
@@ -33,13 +38,35 @@ async function collect(student) {
   return { items, errors, okFeeds, info };
 }
 
-export async function syncStudent(student) {
+// One sync per student at a time (the timer, the Sync button and a new
+// connection can all ask at once); overlapping callers share the same run.
+const inFlight = new Map();
+export function syncStudent(student) {
+  if (!inFlight.has(student.id)) inFlight.set(student.id, runSync(student).finally(() => inFlight.delete(student.id)));
+  return inFlight.get(student.id);
+}
+
+/** Forget that a feed was imported, so reconnecting it starts fresh. */
+export function resetImport(student, feed) {
+  student.importedFeeds = (student.importedFeeds || []).filter((f) => f !== feed);
+}
+
+async function runSync(student) {
   const started = Date.now();
   const { items, errors, okFeeds, info } = await collect(student);
+  // A feed's first good sync is its import: past-due work starts checked off.
+  const imported = new Set(student.importedFeeds || []);
+  // Accounts from before this feature: don't treat feeds they already use as new.
+  const legacy = !Array.isArray(student.importedFeeds);
+  const existing = legacy ? new Set(db.assignmentsFor(student.id).flatMap((a) => a.sources.map((x) => x.feed))) : new Set();
+  const initialFeeds = okFeeds.filter((f) => !imported.has(f) && !existing.has(f));
   const result = await mergeItems(db.load().assignments, student.id, items, okFeeds, {
     judge: judgeDuplicates,
     newId: () => db.id('hw'),
+    tz: studentTz(student),
+    initialFeeds,
   });
+  student.importedFeeds = [...new Set([...imported, ...okFeeds])];
   student.lastSyncAt = new Date().toISOString();
   student.lastSyncErrors = errors;
   student.lastSyncInfo = info;
