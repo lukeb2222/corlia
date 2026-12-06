@@ -55,7 +55,7 @@ export async function signIn(host, username, password) {
   try { data = await res.json(); } catch { /* not JSON */ }
   if (!data) throw new Error(res.ok ? SSO_HINT : `Blackbaud sign-in failed (${res.status})`);
   if (data.LoginSuccessful === false || res.status === 401 || res.status === 403) {
-    throw new Error('Blackbaud didn’t accept that username and password');
+    throw new Error('Blackbaud didn’t accept that username and password. If you sign in to Blackbaud with Google, Microsoft or Blackbaud ID instead of a Blackbaud password, use the Calendar link tab.');
   }
   const cookie = cookiesFrom(res);
   if (!res.ok || !cookie) throw new Error(`Blackbaud sign-in failed (${res.status})`);
