@@ -39,3 +39,8 @@ services:
         sync: false
       - key: ANTHROPIC_API_KEY
         sync: false
+      # Password-reset emails (resend.com). MAIL_FROM e.g. "Corlia <no-reply@yourdomain.com>"
+      - key: RESEND_API_KEY
+        sync: false
+      - key: MAIL_FROM
+        sync: false
