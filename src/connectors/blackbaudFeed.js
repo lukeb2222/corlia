@@ -35,6 +35,9 @@ function splitCourse(summary, ev) {
 
 /** Throws a clear message when a "feed" link actually returned a web page or something else. */
 export function checkIcalText(text, contentType = '') {
+  if (!String(text).replace(/^\uFEFF/, '').trim()) {
+    throw new Error('Blackbaud sent back an empty calendar. That usually means the link has expired or isn’t your Assignment Center feed. Get a fresh link from the calendar or “Subscribe” icon in Assignment Center, or use the Sign in tab instead.');
+  }
   const head = String(text).replace(/^\uFEFF/, '').slice(0, 4000).trimStart();
   if (/(^|\n)\s*BEGIN:VCALENDAR/i.test(head) || /BEGIN:VEVENT/i.test(String(text))) return;
   if (/text\/calendar/i.test(contentType) && !/^</.test(head)) return;

@@ -172,5 +172,9 @@ test('pasting the Assignment Center page instead of the feed gives a clear fix',
   e = await c(url, { method: 'POST', body: { url: 'https://redir.myschoolapp.example.com/podium/feed/iCal.aspx?z=1' } });
   assert.equal(e.status, 400);
   assert.match(e.data.error, /web page|sign-in/);
+  // what a real Blackbaud school sends for an expired or wrong feed link: 200, text/calendar, empty body
+  e = await c(url, { method: 'POST', body: { url: 'https://empty.myschoolapp.example.com/podium/feed/iCal.aspx?z=expired' } });
+  assert.equal(e.status, 400);
+  assert.match(e.data.error, /empty calendar/);
   assert.equal((await c('/api/me')).data.students[0].connections.blackbaudIcal.connected, false);
 });

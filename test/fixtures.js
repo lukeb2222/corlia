@@ -122,6 +122,7 @@ export function installFakeFetch({ g = googleData(), ics: icsText = blackbaudIcs
       return json({ error: 'nf' }, 404);
     }
     if (url.hostname.endsWith('.myschoolapp.com')) return fakeBlackbaud(url, init, json);
+    if (url.hostname === 'empty.myschoolapp.example.com') return new Response('', { headers: { 'content-type': 'text/calendar', 'content-disposition': 'attachment; filename=CalExport.ics' } });
     if (url.hostname === 'page.myschoolapp.example.com') return new Response('<!DOCTYPE html><html><body>Assignment Center</body></html>', { headers: { 'content-type': 'text/html' } });
     if (url.hostname === 'redir.myschoolapp.example.com') return new Response(null, { status: 302, headers: { location: 'https://redir.myschoolapp.example.com/app#login' } });
     if (url.hostname === 'school.myschoolapp.example.com') return new Response(icsText, { headers: { 'content-type': 'text/calendar' } });
