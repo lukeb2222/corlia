@@ -13,6 +13,7 @@ import { syncStudent, startScheduler } from './src/agent.js';
 import { buildChecklist, serialize } from './src/checklist.js';
 import { renderChecklistPdf } from './src/pdf.js';
 import { aiEnabled } from './src/ai.js';
+import { sendMail, mailConfigured } from './src/mail.js';
 
 await db.init();
 
@@ -21,12 +22,46 @@ app.disable('x-powered-by');
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '100kb' }));
 
+const PROD = process.env.NODE_ENV === 'production';
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:",
+  "font-src 'self'",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'same-origin');
   res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Content-Security-Policy', CSP);
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  if (PROD) res.setHeader('Strict-Transport-Security', 'max-age=15552000; includeSubDomains');
   next();
 });
+
+// Small per-key rate limiter: at most `max` hits per `windowMs`.
+function limiter(max, windowMs) {
+  const hits = new Map();
+  return (key) => {
+    const now = Date.now();
+    if (hits.size > 10_000) for (const [k, v] of hits) if (v.reset < now) hits.delete(k);
+    const a = hits.get(key) || { n: 0, reset: now + windowMs };
+    if (a.reset < now) { a.n = 0; a.reset = now + windowMs; }
+    a.n++;
+    hits.set(key, a);
+    return a.n > max;
+  };
+}
+const signupLimit = limiter(20, 60 * 60_000);
+const forgotLimit = limiter(5, 60 * 60_000);
+const forgotIpLimit = limiter(30, 60 * 60_000);
+const passwordLimit = limiter(10, 15 * 60_000);
 
 app.get('/healthz', (req, res) => res.json({ ok: true }));
 
@@ -40,6 +75,8 @@ app.get('/', (req, res) => {
   res.redirect(u ? `/${u.role}` : '/login');
 });
 app.get('/login', page('login.html'));
+app.get('/reset', page('login.html'));
+app.get('/privacy', page('privacy.html'));
 app.get('/student', (req, res) => {
   const u = auth.currentUser(req);
   if (!u) return res.redirect('/login');
@@ -151,6 +188,7 @@ app.get('/api/family/qr.svg', auth.requireUser, auth.requireRole('student'), wra
 
 // ---------- auth ----------
 app.post('/api/signup', wrap(async (req, res) => {
+  if (signupLimit(req.ip)) return bad(res, 'Too many new accounts from here. Try again later.', 429);
   const role = req.body.role === 'parent' ? 'parent' : req.body.role === 'student' ? 'student' : null;
   const name = str(req.body.name, 80);
   const email = str(req.body.email, 120).toLowerCase();
@@ -203,11 +241,94 @@ app.post('/api/logout', (req, res) => {
   res.json({ ok: true });
 });
 
+// ---------- password reset ----------
+app.post('/api/password/forgot', wrap(async (req, res) => {
+  const email = str(req.body.email, 120).toLowerCase();
+  if (!isEmail(email)) return bad(res, 'Please enter a valid email');
+  if (forgotIpLimit(req.ip) || forgotLimit(email)) return bad(res, 'Too many reset emails. Try again in an hour.', 429);
+  const user = db.userByEmail(email);
+  if (user) {
+    const link = `${origin(req)}/reset?token=${auth.newResetToken(user)}`;
+    await sendMail({
+      to: user.email,
+      subject: 'Reset your Corlia password',
+      text: `Hi ${user.name.split(/\s+/)[0]},\n\nSomeone (hopefully you) asked to reset your Corlia password. Open this link within an hour to choose a new one:\n\n${link}\n\nIf you didn't ask for this, ignore this email; your password stays the same.\n\nCorlia`,
+    });
+  }
+  // Same answer either way, so this can't be used to find out who has an account.
+  res.json({ ok: true, emailEnabled: mailConfigured() });
+}));
+
+app.post('/api/password/reset', wrap(async (req, res) => {
+  if (passwordLimit(req.ip)) return bad(res, 'Too many tries. Wait a few minutes.', 429);
+  const user = auth.userByResetToken(req.body.token);
+  if (!user) return bad(res, 'That reset link has expired or was already used. Ask for a new one.', 400);
+  const password = typeof req.body.password === 'string' ? req.body.password : '';
+  if (password.length < 8) return bad(res, 'Password must be at least 8 characters');
+  user.passHash = auth.hashPassword(password);
+  delete user.resetHash;
+  delete user.resetExpires;
+  auth.destroyUserSessions(user.id);
+  db.save();
+  auth.createSession(res, user.id);
+  res.json({ user: auth.publicUser(user), redirect: `/${user.role}` });
+}));
+
+// ---------- account ----------
+app.patch('/api/account', auth.requireUser, (req, res) => {
+  const u = req.user;
+  if ('name' in req.body) {
+    const name = str(req.body.name, 80);
+    if (!name) return bad(res, 'Please enter your name');
+    u.name = name;
+  }
+  if (u.role === 'student') {
+    if ('grade' in req.body) u.grade = str(req.body.grade, 12);
+    if ('school' in req.body) u.school = str(req.body.school, 120);
+  }
+  db.save();
+  res.json({ user: auth.publicUser(u) });
+});
+
+app.post('/api/account/password', auth.requireUser, (req, res) => {
+  const u = req.user;
+  if (passwordLimit(`${req.ip}|${u.id}`)) return bad(res, 'Too many tries. Wait a few minutes.', 429);
+  const next = typeof req.body.newPassword === 'string' ? req.body.newPassword : '';
+  if (u.passHash && !auth.verifyPassword(req.body.currentPassword || '', u.passHash)) return bad(res, 'Your current password isn’t right', 403);
+  if (next.length < 8) return bad(res, 'New password must be at least 8 characters');
+  u.passHash = auth.hashPassword(next);
+  auth.destroyUserSessions(u.id);
+  auth.createSession(res, u.id);
+  res.json({ user: auth.publicUser(u) });
+});
+
+app.delete('/api/account', auth.requireUser, (req, res) => {
+  const u = req.user;
+  if (passwordLimit(`${req.ip}|${u.id}`)) return bad(res, 'Too many tries. Wait a few minutes.', 429);
+  if (u.passHash ? !auth.verifyPassword(req.body.password || '', u.passHash) : req.body.confirm !== 'DELETE') {
+    return bad(res, u.passHash ? 'Your password isn’t right' : 'Type DELETE to confirm', 403);
+  }
+  const data = db.load();
+  const removeWhere = (list, test) => { for (let i = list.length - 1; i >= 0; i--) if (test(list[i])) list.splice(i, 1); };
+  if (u.role === 'student') {
+    const login = u.connections?.blackbaud?.login;
+    if (login) bbLogin.forgetSession(login.host, login.username);
+    removeWhere(data.assignments, (a) => a.studentId === u.id);
+    for (const p of data.users) if (p.role === 'parent') p.studentIds = (p.studentIds || []).filter((id) => id !== u.id);
+  }
+  removeWhere(data.users, (x) => x.id === u.id);
+  auth.destroyUserSessions(u.id);
+  db.save();
+  res.clearCookie('corlia_sid', { path: '/' });
+  res.json({ ok: true });
+});
+
 app.get('/api/config', (req, res) => {
   res.json({
     google: google.isConfigured(),
     blackbaudSky: blackbaud.skyConfigured(),
     ai: aiEnabled(),
+    email: mailConfigured(),
   });
 });
 

@@ -2,7 +2,8 @@ import { h, api } from './ui.js';
 
 const card = document.getElementById('card');
 const params = new URLSearchParams(location.search);
-let mode = params.get('mode') === 'signup' ? 'signup' : 'signin';
+const resetToken = location.pathname === '/reset' ? params.get('token') || '' : '';
+let mode = resetToken ? 'reset' : ['signup', 'forgot'].includes(params.get('mode')) ? params.get('mode') : 'signin';
 let role = params.get('role') === 'parent' ? 'parent' : 'student';
 const invite = (params.get('invite') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
 let inviteName = null; // first name of the student who invited this parent
@@ -34,11 +35,52 @@ function googleHref() {
 
 function setUrl() {
   const q = new URLSearchParams();
-  if (mode === 'signup') q.set('mode', 'signup');
+  if (mode === 'signup' || mode === 'forgot') q.set('mode', mode);
   if (mode === 'signup' && role === 'parent') q.set('role', 'parent');
   if (invite) q.set('invite', invite);
   const s = q.toString();
   history.replaceState(null, '', `/login${s ? `?${s}` : ''}`);
+}
+
+// "Forgot password?" and "Choose a new password" screens.
+function renderRecovery() {
+  const error = h('div', { class: 'form-error', role: 'alert' });
+  const done = h('p', { class: 'sub', role: 'status' });
+  const submit = h('button', { class: 'btn btn-ink', type: 'submit', style: { height: '44px', marginTop: '4px' } },
+    mode === 'forgot' ? 'Email me a reset link' : 'Save new password');
+  const form = mode === 'forgot'
+    ? h('form', { novalidate: true }, field('Email', h('input', { class: 'input', type: 'email', name: 'email', autocomplete: 'email', required: true })), error, submit)
+    : h('form', { novalidate: true },
+      field('New password', h('input', { class: 'input', type: 'password', name: 'password', autocomplete: 'new-password', required: true, minlength: 8 }), 'At least 8 characters'),
+      error, submit);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    error.textContent = '';
+    const data = Object.fromEntries(new FormData(form));
+    submit.disabled = true;
+    try {
+      if (mode === 'forgot') {
+        if (!data.email) throw new Error('Enter the email you signed up with.');
+        await api('/api/password/forgot', { method: 'POST', body: data });
+        form.replaceWith(done);
+        done.textContent = `If there’s a Corlia account for ${data.email}, a reset link is on its way. It works for one hour. Check your spam folder if it doesn’t arrive in a few minutes.`;
+      } else {
+        if ((data.password || '').length < 8) throw new Error('Use at least 8 characters.');
+        const out = await api('/api/password/reset', { method: 'POST', body: { token: resetToken, password: data.password } });
+        location.href = out.redirect;
+      }
+    } catch (err) {
+      error.textContent = err.message;
+      submit.disabled = false;
+    }
+  });
+  card.append(
+    h('div', { class: 'eyebrow' }, 'Password'),
+    h('h2', {}, mode === 'forgot' ? 'Forgot your password?' : 'Choose a new password'),
+    h('p', { class: 'sub' }, mode === 'forgot' ? 'Enter your email and we’ll send you a link to choose a new one.' : 'You’ll be signed in straight after.'),
+    form,
+    h('p', { class: 'switch' }, 'Remembered it? ',
+      h('button', { type: 'button', onclick: () => { mode = 'signin'; setUrl(); render(); } }, 'Sign in')));
 }
 
 function render() {
@@ -46,6 +88,7 @@ function render() {
   card.classList.remove('swap-enter');
   void card.offsetWidth;
   card.classList.add('swap-enter');
+  if (mode === 'forgot' || mode === 'reset') return renderRecovery();
 
   const error = h('div', { class: 'form-error', role: 'alert' }, startError);
   startError = '';
@@ -57,6 +100,7 @@ function render() {
     form = h('form', { novalidate: true },
       field('Email', h('input', { class: 'input', type: 'email', name: 'email', autocomplete: 'email', required: true })),
       field('Password', h('input', { class: 'input', type: 'password', name: 'password', autocomplete: 'current-password', required: true })),
+      h('button', { type: 'button', class: 'linkish forgot', onclick: () => { mode = 'forgot'; setUrl(); render(); } }, 'Forgot password?'),
       error, submit);
   } else {
     const studentOnly = h('div', { class: 'two', hidden: role !== 'student' },
@@ -134,6 +178,7 @@ function render() {
       mode === 'signin' ? 'No account yet? ' : 'Already have one? ',
       h('button', { type: 'button', onclick: () => { mode = mode === 'signin' ? 'signup' : 'signin'; setUrl(); render(); } },
         mode === 'signin' ? 'Create an account' : 'Sign in')),
+    mode === 'signup' ? h('p', { class: 'fine' }, 'By creating an account you agree to how Corlia handles your data: ', h('a', { href: '/privacy' }, 'Privacy'), '.') : null,
   ].filter(Boolean));
   if (rolePick) rolePick.after(h('div', { style: { height: '18px' } }));
 }

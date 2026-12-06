@@ -41,6 +41,29 @@ export function destroySession(req, res) {
   res.clearCookie('corlia_sid', { path: '/' });
 }
 
+/** Signs a user out everywhere (after a password change, reset or account deletion). */
+export function destroyUserSessions(userId) {
+  const all = sessions();
+  for (const [k, v] of Object.entries(all)) if (v.userId === userId) delete all[k];
+  db.save();
+}
+
+// ---- password reset tokens (only a hash is stored, valid for one hour) ----
+const RESET_MS = 60 * 60_000;
+export function newResetToken(user) {
+  const token = crypto.randomBytes(32).toString('hex');
+  user.resetHash = tokenHash(token);
+  user.resetExpires = Date.now() + RESET_MS;
+  db.save();
+  return token;
+}
+export function userByResetToken(token) {
+  if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)) return null;
+  const hash = tokenHash(token);
+  const u = db.users().find((x) => x.resetHash === hash);
+  return u && u.resetExpires > Date.now() ? u : null;
+}
+
 export function parseCookies(req) {
   const out = {};
   for (const part of String(req.headers.cookie || '').split(';')) {
@@ -82,6 +105,7 @@ export const publicUser = (u) => ({
   email: u.email,
   grade: u.grade,
   school: u.school,
+  hasPassword: Boolean(u.passHash),
 });
 
 // Short, human-typeable code a student shares with a parent to link accounts.

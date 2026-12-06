@@ -67,6 +67,7 @@ async function boot() {
   addEventListener('corlia:synced', () => refreshAll(true));
   addEventListener('resize', () => document.querySelectorAll('.seg').forEach(syncThumb));
   setupItemDialog();
+  if (STATIC) document.querySelector('.nav a[data-section="account"]')?.remove();
 
   // Messages coming back from OAuth redirects
   const p = new URLSearchParams(location.search);
@@ -110,13 +111,14 @@ async function refreshAll(quiet = false) {
 }
 
 // ───────────────────────── routing ─────────────────────────
-const currentSection = () => (['checklist', 'connections', 'family'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'checklist');
+const SECTIONS = STATIC ? ['checklist', 'connections', 'family'] : ['checklist', 'connections', 'family', 'account'];
+const currentSection = () => (SECTIONS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'checklist');
 
 function route() {
   const sec = currentSection();
   document.querySelectorAll('.nav a').forEach((a) => { if (a.dataset.section === sec) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
-  for (const s of ['checklist', 'connections', 'family']) $(`sec-${s}`).classList.toggle('active', s === sec);
-  $('children').hidden = !isParent() || state.students.length < 1 || sec === 'family';
+  for (const s of ['checklist', 'connections', 'family', 'account']) $(`sec-${s}`).classList.toggle('active', s === sec);
+  $('children').hidden = !isParent() || state.students.length < 1 || sec === 'family' || sec === 'account';
   renderSection(sec);
   scrollTo({ top: 0 });
 }
@@ -125,6 +127,7 @@ function renderSection(sec) {
   if (sec === 'checklist') renderChecklist();
   if (sec === 'connections') renderConnections();
   if (sec === 'family') renderFamily();
+  if (sec === 'account') renderAccount();
 }
 
 // ───────────────────────── parent: child switcher ─────────────────────────
@@ -870,6 +873,74 @@ function renderFamily() {
           },
         }, 'Unlink'))))
       : h('p', { class: 'muted' }, 'No children linked yet.'));
+}
+
+// ───────────────────────── account ─────────────────────────
+function accountForm(title, fields, button, onSubmit, danger = false) {
+  const error = h('div', { class: 'form-error', role: 'alert' });
+  const submit = h('button', { class: danger ? 'btn btn-danger' : 'btn btn-ink', type: 'submit' }, button);
+  const form = h('form', { class: 'account-form', novalidate: true }, ...fields, error, h('div', {}, submit));
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    error.textContent = '';
+    submit.disabled = true;
+    try { await onSubmit(Object.fromEntries(new FormData(form)), form); }
+    catch (err) { error.textContent = err.message; }
+    finally { submit.disabled = false; }
+  });
+  return h('div', { class: `account-card${danger ? ' danger' : ''}` }, h('div', { class: 'eyebrow' }, title), form);
+}
+const accField = (label, attrs, hint) => h('label', { class: 'field' }, h('span', {}, label), h('input', { class: 'input', ...attrs }), hint ? h('small', {}, hint) : null);
+
+function renderAccount() {
+  const host = $('sec-account');
+  host.replaceChildren();
+  const me = state.me;
+  const student = !isParent();
+
+  const profile = accountForm('Your details', [
+    accField('Name', { name: 'name', value: me.name, maxlength: 80, required: true, autocomplete: 'name' }),
+    student ? h('div', { class: 'two' },
+      accField('Grade', { name: 'grade', value: me.grade || '', maxlength: 12, inputmode: 'numeric' }),
+      accField('School', { name: 'school', value: me.school || '', maxlength: 120 })) : null,
+    h('p', { class: 'muted small' }, 'Email: ', h('b', {}, me.email)),
+  ], 'Save', async (data) => {
+    const out = await api('/api/account', { method: 'PATCH', body: data });
+    state.me = out.user;
+    $('who-name').textContent = out.user.name;
+    if (student && state.students[0]) Object.assign(state.students[0], { name: out.user.name, grade: out.user.grade, school: out.user.school });
+    toast('Saved.');
+  });
+
+  const password = accountForm(me.hasPassword ? 'Change password' : 'Add a password', [
+    me.hasPassword ? accField('Current password', { type: 'password', name: 'currentPassword', autocomplete: 'current-password', required: true }) : h('p', { class: 'muted small' }, 'You sign in with Google. Add a password to also sign in with your email.'),
+    accField('New password', { type: 'password', name: 'newPassword', autocomplete: 'new-password', minlength: 8, required: true }, 'At least 8 characters. Signs you out on your other devices.'),
+  ], me.hasPassword ? 'Change password' : 'Add password', async (data, form) => {
+    const out = await api('/api/account/password', { method: 'POST', body: data });
+    state.me = out.user;
+    form.reset();
+    toast('Password updated.');
+    renderAccount();
+  });
+
+  const del = accountForm('Delete account', [
+    h('p', { class: 'small' }, student
+      ? 'Deletes your account, your checklist and your saved school connections for good. Linked parents lose access.'
+      : 'Deletes your parent account for good. Your children’s accounts and checklists stay as they are.'),
+    me.hasPassword
+      ? accField('Type your password to confirm', { type: 'password', name: 'password', autocomplete: 'current-password', required: true })
+      : accField('Type DELETE to confirm', { name: 'confirm', autocomplete: 'off', required: true }),
+  ], 'Delete my account', async (data) => {
+    if (!confirm('Delete your Corlia account for good? This can’t be undone.')) return;
+    await api('/api/account', { method: 'DELETE', body: data });
+    location.href = LOGIN_URL;
+  }, true);
+
+  host.append(
+    sectionHead('Account', 'Your details, password and privacy.'),
+    h('div', { class: 'account-grid' }, profile, password),
+    del,
+    h('p', { class: 'muted small', style: { marginTop: '28px' } }, 'How Corlia handles your data: ', h('a', { href: '/privacy' }, 'Privacy'), '.'));
 }
 
 boot().catch((err) => toast(err.message, { error: true, ms: 8000 }));

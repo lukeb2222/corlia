@@ -70,6 +70,8 @@ Until Google verifies the app, people see an "unverified app" screen and press *
 **Checklist**: checking an item off on either dashboard updates both. Parents can also mark work as *reviewed*. The PDF (`src/pdf.js`) uses the same fonts and colours as the app. The parent version adds an initials column and a sign-off box.
 
 ## Production notes
+- **Password resets** are emailed through [Resend](https://resend.com) when `RESEND_API_KEY` and `MAIL_FROM` are set (verify your domain in Resend first). Without them, Corlia writes the reset link to the server log.
+- Students and parents can change their details and password, or delete their account, from the **Account** page. The privacy notice is at `/privacy`.
 - Data lives in `data/corlia.json`. Back it up, or swap `src/db.js` for a real database when you outgrow a single server.
 - Set `NODE_ENV=production` and serve over HTTPS so session cookies are marked `Secure`.
 - Set `TZ` to the school's time zone so due dates land on the right day.
