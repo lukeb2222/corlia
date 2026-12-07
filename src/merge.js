@@ -60,11 +60,12 @@ function refresh(canon) {
   const dues = live.map((s) => s.dueAt).filter(Boolean).sort();
   if (dues.length) canon.dueAt = dues[0];
   canon.url = canon.url || live.find((s) => s.url)?.url || null;
-  // Google Classroom keeps the teacher's full wording and class names; prefer it once merged.
-  if (!canon.addedByRole || canon.sources.length) {
-    const g = live.find((s) => s.source === 'google');
-    if (g && live.length > 1) { canon.title = g.title; canon.course = g.course; }
-  }
+  // Follow the source's latest wording. Google Classroom keeps the teacher's full
+  // wording and class names, so it wins once merged.
+  const g = live.find((s) => s.source === 'google');
+  const pick = g || live[0];
+  if (pick.title) canon.title = pick.title;
+  if (pick.course) canon.course = pick.course;
   canon.postedAt = live.map((s) => s.postedAt).filter(Boolean).sort()[0] || null;
   canon.doneAtSource = live.some((s) => s.doneAtSource);
   canon.updatedAt = now();
@@ -85,6 +86,10 @@ export function detachFeed(all, studentId, feed) {
   }
   return n;
 }
+/** The same entry posted twice in one feed: identical wording, class and day. */
+const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const twin = (a, b, tz) => Boolean(a.dueAt && b.dueAt) && norm(a.title) === norm(b.title) &&
+  norm(a.course) === norm(b.course) && dayKey(a.dueAt, tz) === dayKey(b.dueAt, tz);
 const keys = (canon) => canon.sources.map((s) => sourceKey(s.source, s.externalId));
 /** Someone said these are different ("Not the same"): never merge them again. */
 const keptApart = (a, b) => {
@@ -119,7 +124,10 @@ function consolidate(all, studentId, tz) {
     for (let j = i + 1; j < live.length; j++) {
       const A = live[i], B = live[j];
       const ta = liveTypes(A), tb = liveTypes(B);
-      if ([...ta].some((t) => tb.has(t))) continue;
+      if ([...ta].some((t) => tb.has(t))) {
+        if (twin(A, B, tz) && !keptApart(A, B)) pairs.push({ A, B, score: 1, twin: true });
+        continue;
+      }
       const score = matchScore(A, B, { tz });
       if (score >= AUTO_MERGE && !keptApart(A, B)) pairs.push({ A, B, score });
     }
@@ -127,10 +135,10 @@ function consolidate(all, studentId, tz) {
   pairs.sort((x, y) => y.score - x.score);
   const gone = new Set();
   let merged = 0;
-  for (const { A, B, score } of pairs) {
+  for (const { A, B, score, twin: same } of pairs) {
     if (gone.has(A) || gone.has(B)) continue;
     const ta = liveTypes(A), tb = liveTypes(B);
-    if ([...ta].some((t) => tb.has(t)) || keptApart(A, B)) continue;
+    if ((!same && [...ta].some((t) => tb.has(t))) || keptApart(A, B)) continue;
     // Keep the Classroom-backed one: it has the teacher's full wording.
     const [into, from] = tb.has('google') && !ta.has('google') ? [B, A] : [A, B];
     absorb(into, from, `Merged “${from.title}” into “${into.title}” (score ${score.toFixed(2)})`);
@@ -188,7 +196,11 @@ export async function mergeItems(all, studentId, items, okFeeds, { judge = async
   const best = (it) => {
     let top = null;
     for (const c of candidates) {
-      if (hasOrigin(c, it)) continue; // only merge across feeds
+      if (hasOrigin(c, it)) {
+        // Only merge across feeds, except an exact repeat within one feed.
+        if (twin(it, c, tz) && !(c.keepApart || []).includes(sourceKey(it.source, it.externalId))) return { canon: c, score: 1 };
+        continue;
+      }
       if ((c.keepApart || []).includes(sourceKey(it.source, it.externalId))) continue;
       const score = matchScore(it, c, { tz });
       if (!top || score > top.score) top = { canon: c, score };
@@ -239,8 +251,10 @@ export async function mergeItems(all, studentId, items, okFeeds, { judge = async
   let preChecked = 0;
   for (const c of created) {
     const s = c.sources[0];
-    if (!s || !initialFeeds.includes(s.feed) || !c.dueAt || c.done !== null) continue;
-    if (dayKey(c.dueAt, tz) < today) {
+    if (!s || !initialFeeds.includes(s.feed) || c.done !== null || c.doneAtSource) continue;
+    // Undated work posted more than a few days ago counts as old too.
+    const old = c.dueAt ? dayKey(c.dueAt, tz) < today : Boolean(c.postedAt) && Date.now() - new Date(c.postedAt) > 3 * 864e5;
+    if (old) {
       c.done = true; c.doneBy = 'import'; c.doneUpdatedAt = now();
       preChecked++;
     }

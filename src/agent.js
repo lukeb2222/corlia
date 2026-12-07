@@ -9,7 +9,8 @@ import * as blackbaud from './connectors/blackbaud.js';
 import * as bbLogin from './connectors/blackbaudLogin.js';
 import { decrypt } from './secrets.js';
 import { mergeItems } from './merge.js';
-import { validTz, defaultTz } from './tz.js';
+import { validTz, defaultTz, dayKey } from './tz.js';
+import { isDone } from './checklist.js';
 
 /** The family's time zone (sent by their browser), else the server's. */
 export const studentTz = (s) => (validTz(s?.tz) ? s.tz : process.env.TZ && validTz(process.env.TZ) ? process.env.TZ : defaultTz());
@@ -67,6 +68,17 @@ async function runSync(student) {
     initialFeeds,
   });
   student.importedFeeds = [...new Set([...imported, ...okFeeds])];
+  // Accounts made before past work was checked off on import: clear that backlog once.
+  if (!student.backlogCleared && okFeeds.length) {
+    const tz = studentTz(student);
+    const joined = dayKey(student.createdAt || new Date(), tz);
+    for (const a of db.assignmentsFor(student.id)) {
+      if (a.archived || isDone(a) || !a.dueAt || dayKey(a.dueAt, tz) >= joined) continue;
+      a.done = true; a.doneBy = 'import'; a.doneUpdatedAt = new Date().toISOString();
+      result.preChecked = (result.preChecked || 0) + 1;
+    }
+    student.backlogCleared = true;
+  }
   student.lastSyncAt = new Date().toISOString();
   student.lastSyncErrors = errors;
   student.lastSyncInfo = info;

@@ -70,3 +70,25 @@ test('Blackbaud sign-in and calendar link merge; a disconnected feed hands over 
   assert.equal(live[0].done, true, 'check mark kept');
   assert.ok(live[0].sources.every((s) => s.feed === 'blackbaud-login'));
 });
+
+test('Blackbaud calendar text: HTML cleaned, class from the title, all-day date not shifted', async () => {
+  const { icalToItems } = await import('../src/connectors/blackbaudFeed.js');
+  const ics = ['BEGIN:VCALENDAR', 'BEGIN:VEVENT', 'UID:x1', 'CATEGORIES:podium', 'DTSTART;VALUE=DATE:20261203', 'DTEND;VALUE=DATE:20261204',
+    'SUMMARY:Class VI Math - VI-L Adv Math: check GC for all assignments &amp; due dates&#160;', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+  const [it] = icalToItems(ics, { tz: 'America/Los_Angeles' });
+  assert.equal(it.course, 'Class VI Math - VI-L Adv Math');
+  assert.equal(it.title, 'check GC for all assignments & due dates');
+  assert.equal(dayKey(it.dueAt, 'America/Los_Angeles'), '2026-12-03');
+});
+
+test('the same entry posted twice in one feed shows once', async () => {
+  const all = [];
+  const items = [
+    { source: 'blackbaud', feed: 'blackbaud-ical', externalId: 'ical:a', title: 'Read "Gentle Ben" pp. 65-94.', course: 'English', dueAt: day(23) },
+    { source: 'blackbaud', feed: 'blackbaud-ical', externalId: 'ical:b', title: 'Read "Gentle Ben" pp. 65-94.', course: 'English', dueAt: day(22) },
+    { source: 'blackbaud', feed: 'blackbaud-ical', externalId: 'ical:c', title: 'Read "Gentle Ben" pp. 95-118.', course: 'English', dueAt: day(23) },
+  ];
+  await mergeItems(all, 's', items, ['blackbaud-ical'], { newId, tz: TZ });
+  await mergeItems(all, 's', items, ['blackbaud-ical'], { newId, tz: TZ });
+  assert.equal(all.filter((a) => !a.archived).length, 2);
+});

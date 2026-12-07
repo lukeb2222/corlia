@@ -43,7 +43,7 @@ export function buildChecklist(assignments, { range = 'week', includeDone = true
       if (done && !includeDone) return false;
       if (!a.dueAt) return !done;
       const due = dayKey(a.dueAt, tz);
-      if (due < today) return !done || due >= recentDone; // overdue work, plus just-finished work
+      if (due < today) return !done || (due >= recentDone && a.doneBy !== 'import'); // overdue work, plus just-finished work
       return due < end;
     })
     .map(serialize)

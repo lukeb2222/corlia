@@ -95,7 +95,7 @@ test('agent merges cross-platform duplicates and keeps distinct work', async () 
     assert.equal(ps11.done, true);
     assert.equal(ps11.doneBy, 'import');
     const cl = buildChecklist(db.assignmentsFor('stu_t'), { range: 'week' });
-    assert.equal(cl.stats.mergedDuplicates, 4);
+    assert.equal(cl.stats.mergedDuplicates, 3); // PS11 was checked off on import, so it isn’t shown
     assert.ok(!cl.groups.some((g) => g.label === 'Overdue'));
     assert.ok(cl.groups.some((g) => g.label === 'Recently finished'));
     assert.equal(cl.stats.overdue, 0);

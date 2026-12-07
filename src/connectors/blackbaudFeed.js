@@ -25,11 +25,26 @@ export function validateFeedUrl(raw) {
   return url.toString();
 }
 
+const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ndash: '–', mdash: '—', rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“', hellip: '…' };
+/** Blackbaud puts HTML in its calendar text: "&amp;", "&#160;", "<p>". */
+export function cleanText(s) {
+  return String(s || '')
+    .replace(/<br\s*\/?>|<\/p>/gi, '\n').replace(/<[^>]+>/g, '')
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(+d))
+    .replace(/&([a-z]+);/gi, (m, n) => ENTITIES[n.toLowerCase()] ?? m)
+    .replace(/\u00a0/g, ' ').replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n').trim();
+}
+
+// Categories that name the feed, not the class ("podium" is Blackbaud's platform).
+const NOT_A_CLASS = /^(podium|assignments?|assignment center|calendar|blackbaud|myschoolapp)$/i;
+
 function splitCourse(summary, ev) {
-  if (ev.CATEGORIES) return { course: ev.CATEGORIES.split(',')[0].trim(), title: summary };
-  // Feeds commonly prefix the class: "AP Biology - 2: Read Chapter 5"
-  const m = summary.match(/^(.{2,60}?):\s+(.+)$/);
+  // Feeds commonly prefix the class: "Class VI Math - VI-L Adv Math: Check GC"
+  const m = summary.match(/^(.{2,80}?):\s+(.+)$/s);
   if (m) return { course: m[1].trim(), title: m[2].trim() };
+  const cat = (ev.CATEGORIES || '').split(',')[0].trim();
+  if (cat && !NOT_A_CLASS.test(cat)) return { course: cat, title: summary };
   return { course: ev.LOCATION || 'Blackbaud', title: summary };
 }
 
@@ -49,14 +64,15 @@ export function checkIcalText(text, contentType = '') {
 
 export function icalToItems(text, { tz } = {}) {
   return parseIcal(text, { tz }).map((ev) => {
-    const { course, title } = splitCourse(ev.SUMMARY || 'Untitled assignment', ev);
-    const when = ev.DUE || ev.DTEND || ev.DTSTART;
+    const { course, title } = splitCourse(cleanText(ev.SUMMARY) || 'Untitled assignment', ev);
+    // An all-day event's DTEND is the next day (exclusive), so its date is DTSTART.
+    const when = ev.DUE || (ev.DTSTART?.allDay ? ev.DTSTART : ev.DTEND || ev.DTSTART);
     return {
       source: 'blackbaud',
       externalId: `ical:${ev.UID || `${title}|${when?.iso}`}`,
       title,
       course,
-      description: (ev.DESCRIPTION || '').slice(0, 4000),
+      description: cleanText(ev.DESCRIPTION).slice(0, 4000),
       dueAt: when?.iso || null,
       url: ev.URL || null,
       doneAtSource: /COMPLETED/i.test(ev.STATUS || ''),
