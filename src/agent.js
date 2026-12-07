@@ -68,10 +68,10 @@ async function runSync(student) {
     initialFeeds,
   });
   student.importedFeeds = [...new Set([...imported, ...okFeeds])];
-  // Accounts made before past work was checked off on import: clear that backlog once.
+  // Accounts made before past work was checked off on import: clear their past-due backlog once.
   if (!student.backlogCleared && okFeeds.length) {
     const tz = studentTz(student);
-    const joined = dayKey(student.createdAt || new Date(), tz);
+    const joined = dayKey(new Date(), tz); // everyone using Corlia so far joined in the last few days
     for (const a of db.assignmentsFor(student.id)) {
       if (a.archived || isDone(a) || !a.dueAt || dayKey(a.dueAt, tz) >= joined) continue;
       a.done = true; a.doneBy = 'import'; a.doneUpdatedAt = new Date().toISOString();
