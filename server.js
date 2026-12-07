@@ -11,7 +11,7 @@ import * as bbLogin from './src/connectors/blackbaudLogin.js';
 import { encrypt } from './src/secrets.js';
 import { syncStudent, startScheduler, studentTz, resetImport } from './src/agent.js';
 import { buildChecklist, serialize } from './src/checklist.js';
-import { splitCanonical } from './src/merge.js';
+import { splitCanonical, detachFeed } from './src/merge.js';
 import { validTz } from './src/tz.js';
 import { renderChecklistPdf } from './src/pdf.js';
 import { aiEnabled } from './src/ai.js';
@@ -713,9 +713,12 @@ app.delete('/api/students/:studentId/connections/:kind', auth.requireUser, (req,
     if (c.blackbaud) delete c.blackbaud.login;
   }
   else if (kind === 'blackbaud-sky') { if (c.blackbaud) { delete c.blackbaud.sky; delete c.blackbaud.skyUserId; } }
-  if (['google', 'blackbaud-ical', 'blackbaud-login', 'blackbaud-sky'].includes(kind)) resetImport(s, kind);
-  else return bad(res, 'Unknown connection', 404);
+  if (['google', 'blackbaud-ical', 'blackbaud-login', 'blackbaud-sky'].includes(kind)) {
+    resetImport(s, kind);
+    detachFeed(db.load().assignments, s.id, kind);
+  } else return bad(res, 'Unknown connection', 404);
   db.save();
+  if (c.google || c.blackbaud?.icalUrl || c.blackbaud?.login || c.blackbaud?.sky) syncOnce(s).catch(() => {});
   res.json({ student: studentCard(s, req.user, req) });
 });
 

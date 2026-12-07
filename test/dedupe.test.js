@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 const { matchScore, AUTO_MERGE, isPointer } = await import('../src/dedupe.js');
-const { mergeItems, splitCanonical } = await import('../src/merge.js');
+const { mergeItems, splitCanonical, detachFeed } = await import('../src/merge.js');
 const { parseUsDateTime, zonedTime, dayKey } = await import('../src/tz.js');
 
 const TZ = 'America/Los_Angeles';
@@ -48,4 +48,25 @@ test('merge, first-import pre-check, consolidation and split', async () => {
   await mergeItems(all, 's', [...bbItems.slice(0, 1)], ['blackbaud'], { newId, tz: TZ });
   await mergeItems(all, 's', [...gcItems], ['google'], { newId, tz: TZ });
   assert.equal(all.length, 3, 'split items stay apart');
+});
+
+test('Blackbaud sign-in and calendar link merge; a disconnected feed hands over its check marks', async () => {
+  const all = [];
+  const ical = [
+    { source: 'blackbaud', feed: 'blackbaud-ical', externalId: 'ical:1', title: 'Vocab quiz study', course: 'Spanish 6', dueAt: day(23) },
+    { source: 'blackbaud', feed: 'blackbaud-ical', externalId: 'ical:2', title: 'Read pp. 40-52', course: 'History 6', dueAt: day(23) },
+  ];
+  await mergeItems(all, 's', ical, ['blackbaud-ical'], { newId, tz: TZ });
+  all[0].done = true; all[0].doneBy = 'student';
+  const login = [{ source: 'blackbaud', feed: 'blackbaud-login', externalId: 'bbl:1', title: 'Vocab quiz study', course: 'Spanish 6 - B', dueAt: day(23) }];
+  await mergeItems(all, 's', [...ical, ...login], ['blackbaud-ical', 'blackbaud-login'], { newId, tz: TZ });
+  assert.equal(all.length, 2, 'same assignment from both Blackbaud feeds is one item');
+
+  // Switch to sign-in only.
+  detachFeed(all, 's', 'blackbaud-ical');
+  await mergeItems(all, 's', login, ['blackbaud-login'], { newId, tz: TZ });
+  const live = all.filter((a) => !a.archived);
+  assert.equal(live.length, 1);
+  assert.equal(live[0].done, true, 'check mark kept');
+  assert.ok(live[0].sources.every((s) => s.feed === 'blackbaud-login'));
 });

@@ -71,8 +71,20 @@ function refresh(canon) {
 }
 
 const sourceKey = (source, externalId) => `${source}|${externalId}`;
-const hasSourceType = (canon, source) => canon.sources.some((s) => s.source === source && !s.stale);
-const liveTypes = (canon) => new Set(canon.sources.filter((s) => !s.stale).map((s) => s.source));
+// Where an entry came from: the feed (Blackbaud sign-in and Blackbaud calendar link
+// are separate feeds and duplicate each other), else the platform for older data.
+const origin = (s) => s.feed || s.source;
+const hasOrigin = (canon, item) => canon.sources.some((s) => origin(s) === origin(item) && !s.stale);
+const liveTypes = (canon) => new Set(canon.sources.filter((s) => !s.stale).map(origin));
+/** A feed was disconnected: mark its entries so the next sync can retire them. */
+export function detachFeed(all, studentId, feed) {
+  let n = 0;
+  for (const a of all) {
+    if (a.studentId !== studentId) continue;
+    for (const s of a.sources) if (s.feed === feed && !s.stale) { s.detached = true; n++; }
+  }
+  return n;
+}
 const keys = (canon) => canon.sources.map((s) => sourceKey(s.source, s.externalId));
 /** Someone said these are different ("Not the same"): never merge them again. */
 const keptApart = (a, b) => {
@@ -159,7 +171,7 @@ export async function mergeItems(all, studentId, items, okFeeds, { judge = async
     if (!hit) { fresh.push(it); continue; }
     Object.assign(hit.src, {
       title: it.title, course: it.course, url: it.url || hit.src.url, dueAt: it.dueAt, postedAt: it.postedAt || hit.src.postedAt || null,
-      doneAtSource: Boolean(it.doneAtSource), seenAt: now(), stale: false,
+      doneAtSource: Boolean(it.doneAtSource), seenAt: now(), stale: false, detached: false,
     });
     if (it.description && it.description.length > hit.canon.description.length) hit.canon.description = it.description;
     hit.canon.archived = false;
@@ -176,7 +188,7 @@ export async function mergeItems(all, studentId, items, okFeeds, { judge = async
   const best = (it) => {
     let top = null;
     for (const c of candidates) {
-      if (hasSourceType(c, it.source)) continue; // only merge across platforms
+      if (hasOrigin(c, it)) continue; // only merge across feeds
       if ((c.keepApart || []).includes(sourceKey(it.source, it.externalId))) continue;
       const score = matchScore(it, c, { tz });
       if (!top || score > top.score) top = { canon: c, score };
@@ -207,7 +219,7 @@ export async function mergeItems(all, studentId, items, okFeeds, { judge = async
     aiConsulted = decisions !== null;
     for (const q of queue) {
       const d = decisions?.get(q.pairId);
-      if (d?.same && !hasSourceType(q.canon, q.item.source)) {
+      if (d?.same && !hasOrigin(q.canon, q.item)) {
         attach(q.canon, q.item);
         q.canon.mergeNotes.push({ at: now(), by: 'ai', score: +q.score.toFixed(2), note: d.reason });
         aiMerged++;
@@ -239,6 +251,12 @@ export async function mergeItems(all, studentId, items, okFeeds, { judge = async
   for (const a of mine) {
     for (const s of a.sources) {
       if (okFeeds.includes(s.feed) && !seen.has(sourceKey(s.source, s.externalId))) s.stale = true;
+    }
+    // Entries from a disconnected feed stay until another feed syncs: they hand their
+    // check marks to the matching new entries, then go.
+    if (okFeeds.length && a.sources.some((s) => s.detached && !s.stale)) {
+      if (a.sources.some((s) => !s.detached && !s.stale)) a.sources = a.sources.filter((s) => !s.detached);
+      else for (const s of a.sources) if (s.detached) s.stale = true;
     }
     if (a.sources.length && a.sources.every((s) => s.stale) && !a.archived && !a.manual) {
       // Someone typed this in before it synced: give it back to them rather than hiding it.
