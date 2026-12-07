@@ -65,6 +65,7 @@ const forgotLimit = limiter(5, 60 * 60_000);
 const forgotIpLimit = limiter(30, 60 * 60_000);
 const passwordLimit = limiter(10, 15 * 60_000);
 
+app.get('/api/version', (req, res) => res.json({ commit: (process.env.RENDER_GIT_COMMIT || 'dev').slice(0, 7) }));
 app.get('/healthz', (req, res) => res.json({ ok: true }));
 
 // ---------- static ----------
